@@ -3,11 +3,12 @@ from pathlib import Path
 import random
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from chinese_poker.game import random_legal
 from chinese_poker.model import PlacementModel
-from chinese_poker.web import Rooms, make_server
+from chinese_poker.web import PAGE, Rooms, make_server
 
 MODEL = Path(__file__).resolve().parent.parent / 'artifacts/model.json'
 
@@ -41,6 +42,13 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(sum(s['reward_units'] for s in state['scores']), 0)
         self.assertTrue(all(s['legal'] for s in state['scores']))
 
+    def test_frontend_is_safe_for_legacy_codepages(self):
+        source = PAGE.read_bytes()
+        # ASCII-safe suit paths and JS escapes survive Windows legacy encodings.
+        self.assertTrue(source.isascii())
+        self.assertEqual(source.decode('utf-8'), source.decode('cp1252'))
+        self.assertIn(b'function suitShape', source)
+
     def test_http_flow(self):
         server = make_server(port=0, model_path=MODEL)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -54,8 +62,11 @@ class RoomTests(unittest.TestCase):
             with urlopen(request, timeout=10) as response:
                 return json.load(response)
         try:
-            with urlopen(base, timeout=10) as response:
-                self.assertIn(b'Chinese Poker Playtest', response.read())
+            with patch.object(Path, 'read_text', autospec=True, return_value='Chinese Poker Playtest') as read_page:
+                with urlopen(base, timeout=10) as response:
+                    self.assertIn(b'Chinese Poker Playtest', response.read())
+                    self.assertIn('charset=utf-8', response.headers['Content-Type'])
+                read_page.assert_called_once_with(PAGE, encoding='utf-8')
             credentials = post('/api/create', {'humans': 1})
             state = post('/api/state', credentials)
             rows = list(map(list, random_legal(state['hand'], random.Random(7))))

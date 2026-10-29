@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/':
-            self.reply(200, PAGE.read_text(), 'text/html')
+            self.reply(200, PAGE.read_text(encoding='utf-8'), 'text/html')
         elif self.path == '/health':
             self.reply(200, {'ok': True})
         else:

@@ -23,45 +23,81 @@ main{max-width:1120px;margin:auto;padding:42px 24px 70px}.eyebrow{color:var(--go
 <p id="message" class="status" role="status" aria-live="polite"></p>
 <section id="game" class="panel" hidden>
 <div class="table-header"><div><div class="eyebrow">Your seat at the table</div><h2 id="roomTitle"></h2></div><div class="deck" aria-hidden="true"></div></div>
-<p class="help">Share the room code with your friend. Choose a row beneath each card. Back ≥ middle ≥ front.</p>
+<p class="help">Share the room code with your friend. Choose a row beneath each card. Back &ge; middle &ge; front.</p>
 <div id="cards" class="hand-grid" aria-label="Your thirteen cards"></div>
 <div id="rowPreviews" class="row-previews" aria-label="Your arrangement"></div>
 <p id="counts" class="help" aria-live="polite"></p>
 <div class="actions"><button id="submit">Lock arrangement</button><button id="refresh" class="secondary">Refresh results</button></div>
 <div id="results" aria-live="polite"></div>
 <div class="actions" style="margin-top:24px"><button id="download" class="secondary" hidden>Download deal JSON</button><button id="leave" class="secondary">Leave / new deal</button></div>
-<p class="footer-note">Private playtest · Opponent cards stay hidden until everyone locks their hands.</p>
+<p class="footer-note">Private playtest &middot; Opponent cards stay hidden until everyone locks their hands.</p>
 </section></main>
 <script>
 let auth=null,lastState,refreshing=false,dealing=false,dealTimer;
 try{auth=JSON.parse(sessionStorage.getItem('pokerSeat')||'null');}catch{sessionStorage.removeItem('pokerSeat');}
 const $=id=>document.getElementById(id),rowNames=['Back','Middle','Front'];
-const suits={c:['♣','clubs','#202d35'],d:['♦','diamonds','#ba303b'],h:['♥','hearts','#ba303b'],s:['♠','spades','#202d35']};
+// Suit artwork is geometry, never a Unicode glyph or an external font.
+const suits={
+ c:{name:'clubs',color:'#17212b',path:'M-3 1 C-12 5-12-6-5-5 C-10-15 10-15 5-5 C12-6 12 5 3 1 L5 9 H-5 Z'},
+ d:{name:'diamonds',color:'#c52236',path:'M0-11 8 0 0 11-8 0Z'},
+ h:{name:'hearts',color:'#c52236',path:'M0 10 C-3 6-11 1-10-5 C-9-12-2-12 0-6 C2-12 9-12 10-5 C11 1 3 6 0 10Z'},
+ s:{name:'spades',color:'#17212b',path:'M0-11 C-3-7-11-2-10 3 C-9 9-3 8-1 4 L-4 11 H4 L1 4 C3 8 9 9 10 3 C11-2 3-7 0-11Z'}
+};
 const imageCache=new Map();
+function suitShape(suit,x,y,size=1,inverted=false){
+ return `<g transform="translate(${x} ${y}) rotate(${inverted?180:0}) scale(${size})"><path d="${suit.path}" fill="${suit.color}"/></g>`;
+}
+function courtArt(rank,suit){
+ const blue='#173b6b',gold='#d6aa36',red='#c52236',ink='#17212b';
+ // Original mirrored court illustration: crowns for K/Q, feathered cap for J.
+ const hat=rank==='J'?`<path d="M31 40 Q40 29 54 35 L60 42Z" fill="${red}"/><path d="M49 35 Q54 21 61 24 Q58 35 49 35" fill="${gold}" stroke="${ink}"/>`:
+ `<path d="M32 39 L29 27 38 32 43 23 49 32 58 27 55 40Z" fill="${gold}" stroke="${ink}"/><path d="M33 36H54" stroke="${red}" stroke-width="2"/>`;
+ const half=`<path d="M23 69 L30 54 39 50 54 51 68 58 77 70Z" fill="${blue}" stroke="${ink}"/>
+ <path d="M28 60 L36 53 59 70H45Z" fill="${gold}"/><path d="M48 52 L59 54 71 70H63Z" fill="${red}"/>
+ <path d="M34 38 Q31 46 36 53 L46 56 53 48 53 38Z" fill="#f6d6ac" stroke="${ink}" stroke-width=".8"/>
+ <path d="M34 40 Q29 48 35 57 L39 51 38 40 M51 39 Q59 43 53 56 L49 50Z" fill="${rank==='Q'?gold:ink}"/>
+ ${hat}<path d="M40 43h3m5 0h3M46 44l-1 5h3M42 51q4 2 7-1" fill="none" stroke="${ink}" stroke-width=".9"/>
+ ${rank==='K'?`<path d="M40 52L45 61 51 52" fill="${ink}"/>`:''}
+ <path d="M26 59L21 30M20 29L21 18 23 29Z" fill="${gold}" stroke="${ink}" stroke-width="1"/>
+ <path d="M59 58L69 63M58 62L66 67M33 61L40 67" stroke="#fffdf7" stroke-width="2"/>
+ ${suitShape(suit,66,43,.55)}<path d="M25 69H75" stroke="${gold}" stroke-width="2"/>`;
+ return `<rect x="20" y="20" width="60" height="100" fill="#fff9e8" stroke="${ink}" stroke-width="1"/>
+ ${half}<g transform="rotate(180 50 70)">${half}</g>`;
+}
 function cardImage(card){
- const [symbol,name,color]=suits[card[1]],rank=card[0]==='T'?'10':card[0];
+ const suit=suits[card[1]],rank=card[0]==='T'?'10':card[0];
  if(!imageCache.has(card)){
-  const n=Number(rank),positions={2:[[50,31],[50,69]],3:[[50,28],[50,50],[50,72]],4:[[33,30],[67,30],[33,70],[67,70]],5:[[33,30],[67,30],[50,50],[33,70],[67,70]],6:[[33,28],[67,28],[33,50],[67,50],[33,72],[67,72]],7:[[33,28],[67,28],[50,39],[33,50],[67,50],[33,72],[67,72]],8:[[33,25],[67,25],[50,37],[33,50],[67,50],[50,63],[33,75],[67,75]],9:[[33,25],[67,25],[33,42],[67,42],[50,50],[33,58],[67,58],[33,75],[67,75]],10:[[33,24],[67,24],[50,33],[33,42],[67,42],[33,58],[67,58],[50,67],[33,76],[67,76]]};
-  let center=rank==='A'?`<text x="50" y="83" font-size="44">${symbol}</text>`:positions[n]?positions[n].map(([x,y])=>`<text x="${x}" y="${y*1.4}" font-size="19">${symbol}</text>`).join(''):`<rect x="25" y="29" width="50" height="82" rx="5" fill="${color}" opacity=".07"/><text x="50" y="78" font-family="Georgia,serif" font-size="40">${rank}</text><text x="50" y="103" font-size="24">${symbol}</text>`;
-  const corner=`<text x="12" y="20" font-size="17" font-weight="bold">${rank}</text><text x="12" y="35" font-size="15">${symbol}</text>`;
-  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="150" height="210" viewBox="0 0 100 140"><rect x=".5" y=".5" width="99" height="139" rx="7" fill="#fffdf6" stroke="#d7d6cd"/><g fill="${color}" text-anchor="middle" font-family="Arial,sans-serif">${corner}<g transform="rotate(180 50 70)">${corner}</g>${center}</g></svg>`;
+  const positions={
+   2:[[50,35],[50,105]],3:[[50,35],[50,70],[50,105]],
+   4:[[31,35],[69,35],[31,105],[69,105]],
+   5:[[31,35],[69,35],[50,70],[31,105],[69,105]],
+   6:[[31,35],[69,35],[31,70],[69,70],[31,105],[69,105]],
+   7:[[31,35],[69,35],[50,52],[31,70],[69,70],[31,105],[69,105]],
+   8:[[31,35],[69,35],[50,52],[31,70],[69,70],[50,88],[31,105],[69,105]],
+   9:[[31,31],[69,31],[31,57],[69,57],[50,70],[31,83],[69,83],[31,109],[69,109]],
+   10:[[31,31],[69,31],[50,44],[31,57],[69,57],[31,83],[69,83],[50,96],[31,109],[69,109]]
+  };
+  const center=rank==='A'?suitShape(suit,50,70,1.9):positions[Number(rank)]?
+   positions[Number(rank)].map(([x,y])=>suitShape(suit,x,y,.78,y>70)).join(''):courtArt(rank,suit);
+  const corner=`<text x="11" y="18" font-size="16" font-weight="700" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" fill="${suit.color}"${rank==='10'?' textLength="17" lengthAdjust="spacingAndGlyphs"':''}>${rank}</text>${suitShape(suit,11,28,.43)}`;
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="150" height="210" viewBox="0 0 100 140"><rect x=".5" y=".5" width="99" height="139" rx="5" fill="#fffdf7" stroke="#d7d6cd"/>${corner}<g transform="rotate(180 50 70)">${corner}</g>${center}</svg>`;
   imageCache.set(card,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg));
  }
- const img=document.createElement('img');img.src=imageCache.get(card);img.alt=`${rank} of ${name}`;img.draggable=false;return img;
+ const img=document.createElement('img');img.src=imageCache.get(card);img.alt=`${rank} of ${suit.name}`;img.draggable=false;return img;
 }
 async function api(path,data){let r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let b=await r.json();if(!r.ok)throw Error(b.error);return b;}
 function message(t){$('message').textContent=t;}
 function selections(){const rows=[[],[],[]];document.querySelectorAll('.slot').forEach(s=>rows[Number(s.value)].push(s.dataset.card));return rows;}
-function counts(){const rows=selections();$('counts').textContent=`Back ${rows[0].length}/5 · Middle ${rows[1].length}/5 · Front ${rows[2].length}/3`;
+function counts(){const rows=selections();$('counts').textContent=`Back ${rows[0].length}/5 \u00b7 Middle ${rows[1].length}/5 \u00b7 Front ${rows[2].length}/3`;
  $('rowPreviews').replaceChildren();rows.forEach((cards,i)=>{const panel=document.createElement('div');panel.className='row-preview'+(cards.length>[5,5,3][i]?' over':'');const header=document.createElement('header'),title=document.createElement('strong'),count=document.createElement('span');title.textContent=rowNames[i];count.textContent=`${cards.length} / ${[5,5,3][i]}`;header.append(title,count);const hand=document.createElement('div');hand.className='mini-hand';cards.forEach(c=>hand.append(cardImage(c)));panel.append(header,hand);$('rowPreviews').append(panel);});
  $('submit').disabled=dealing||Boolean(lastState?.submitted[lastState.seat])||rows.some((row,i)=>row.length!==[5,5,3][i]);
 }
 function renderHand(hand,animate){clearTimeout(dealTimer);dealing=animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches;$('cards').replaceChildren();hand.forEach((card,i)=>{let box=document.createElement('label');box.className='card'+(dealing?' dealing':'');box.style.setProperty('--delay',`${i*75}ms`);box.append(cardImage(card));let select=document.createElement('select');select.className='slot';select.dataset.card=card;select.setAttribute('aria-label',`Row for ${card}`);rowNames.forEach((v,j)=>select.add(new Option(v,j)));select.value=i<5?0:i<10?1:2;select.onchange=counts;box.append(select);$('cards').append(box);});counts();if(dealing)dealTimer=setTimeout(()=>{dealing=false;counts();},1450);}
 async function enter(path,data){$('create').disabled=$('join').disabled=true;try{auth=await api(path,data);sessionStorage.setItem('pokerSeat',JSON.stringify(auth));lastState=undefined;$('cards').replaceChildren();await refresh(true);}catch(e){message(e.message);}finally{$('create').disabled=$('join').disabled=false;}}
-function renderResults(){const container=$('results');container.replaceChildren();const heading=document.createElement('h2');heading.style.marginTop='28px';heading.textContent='The reveal';container.append(heading);lastState.scores.forEach((score,i)=>{const panel=document.createElement('section');panel.className='result-player';const title=document.createElement('h3');title.textContent=`Player ${i+1}${i===lastState.seat?' (you)':''} · place ${score.final_position} · points ${score.points} · reward ${score.reward_units}`;panel.append(title);rowNames.forEach((name,j)=>{const row=document.createElement('div');row.className='result-row';const label=document.createElement('span');label.textContent=`${name} · ${score[name.toLowerCase()+'_score']>0?'+':''}${score[name.toLowerCase()+'_score']}`;const hand=document.createElement('div');hand.className='result-hand';lastState.arrangements[i][j].forEach(c=>hand.append(cardImage(c)));row.append(label,hand);panel.append(row);});container.append(panel);});$('download').hidden=false;}
-async function refresh(animate=false){if(!auth||refreshing)return;refreshing=true;try{lastState=await api('state',auth);$('lobby').hidden=true;$('game').hidden=false;$('roomTitle').textContent=`Room ${auth.room} · Player ${lastState.seat+1}`;
+function renderResults(){const container=$('results');container.replaceChildren();const heading=document.createElement('h2');heading.style.marginTop='28px';heading.textContent='The reveal';container.append(heading);lastState.scores.forEach((score,i)=>{const panel=document.createElement('section');panel.className='result-player';const title=document.createElement('h3');title.textContent=`Player ${i+1}${i===lastState.seat?' (you)':''} \u00b7 place ${score.final_position} \u00b7 points ${score.points} \u00b7 reward ${score.reward_units}`;panel.append(title);rowNames.forEach((name,j)=>{const row=document.createElement('div');row.className='result-row';const label=document.createElement('span');label.textContent=`${name} \u00b7 ${score[name.toLowerCase()+'_score']>0?'+':''}${score[name.toLowerCase()+'_score']}`;const hand=document.createElement('div');hand.className='result-hand';lastState.arrangements[i][j].forEach(c=>hand.append(cardImage(c)));row.append(label,hand);panel.append(row);});container.append(panel);});$('download').hidden=false;}
+async function refresh(animate=false){if(!auth||refreshing)return;refreshing=true;try{lastState=await api('state',auth);$('lobby').hidden=true;$('game').hidden=false;$('roomTitle').textContent=`Room ${auth.room} \u00b7 Player ${lastState.seat+1}`;
  if(!$('cards').children.length)renderHand(lastState.hand,animate);
- document.querySelectorAll('.slot').forEach(s=>s.disabled=lastState.submitted[lastState.seat]);counts();message(lastState.ready?'Deal complete. Compare all four hands below.':`${lastState.joined}/${lastState.humans} humans joined · ${lastState.submitted.filter(Boolean).length}/4 arrangements locked.`);
+ document.querySelectorAll('.slot').forEach(s=>s.disabled=lastState.submitted[lastState.seat]);counts();message(lastState.ready?'Deal complete. Compare all four hands below.':`${lastState.joined}/${lastState.humans} humans joined \u00b7 ${lastState.submitted.filter(Boolean).length}/4 arrangements locked.`);
  if(lastState.ready)renderResults();
  }catch(e){message(e.message);}finally{refreshing=false;}}
 $('create').onclick=()=>enter('create',{humans:Number($('humans').value)});$('join').onclick=()=>enter('join',{room:$('roomCode').value.trim()});
