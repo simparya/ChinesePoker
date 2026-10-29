@@ -5,7 +5,7 @@ same evaluator, scoring and trained model as the CSV experiments. This avoids
 assuming another site's Chinese Poker variant matches the competition rules.
 No third-party site or permitted bot API has been verified for this project.
 
-## Two friends and two bots
+## One human versus the saved model
 
 From the repository root:
 
@@ -13,23 +13,29 @@ From the repository root:
 python -m chinese_poker.web --host 0.0.0.0 --port 8000
 ```
 
-On your own machine, open the server's address in a browser on port 8000.
-Your friend can use that machine's LAN address on the same network. Allow the
-port through the local firewall if necessary. Select two human players and
-create a deal. Share the displayed room code; your friend enters it to join.
-Choose a row for every card and lock the arrangement. The server rejects fouls.
-Both players lock before any opponent hands are revealed. Results show each
-row's points, combined score, final place and simulated reward.
+Open the server address in your browser and select **Deal 13 cards**. Only you
+and one trained bot are in the game. You each receive 13 distinct cards from the
+same shuffled deck; the remaining 26 are not used. Arrange back (5), middle (5),
+front (3), maintaining back >= middle >= front, then select **Compare with bot**.
+Illegal combinations are rejected without replacing your previous comparison.
 
-Choose one human to play against three bots, or up to four humans.
-The bots use the same learned model and candidate budget as the simulator.
-After finishing, download the deal JSON for cross-checking. It contains the
-revealed arrangements and scores, without seat access tokens. Select Leave /
-new deal to play again. Leaving abandons that seat; create a new room if needed.
+The bot loads `artifacts/model.json` and selects from 64 legal candidates using
+only its own cards. It commits before you submit and remains fixed for that deal.
+The reveal shows both arrangements, their poker categories, each row's result,
+and the total. Test scoring is +1 / 0 / -1 per row; there are no monetary payouts.
+Four-player +3/+1/-1/-3 scoring remains in the simulation runner, not this test.
 
-Each room is a single deal, expires after two hours, and lives only in server
-memory. Restarting loses rooms. Keep your seat in its original browser tab;
-there is no account or seat-recovery system. There is no real-money handling.
+After revealing, change the dropdowns and select **Compare another arrangement**
+to compare your alternative against the same bot. This makes controlled human
+experiments possible but gives you knowledge unavailable in blind play. It does
+not estimate a competitive win rate, adapt the bot to your choices or retrain the
+model. Download each completed comparison JSON before replacing it to retain a
+record. **Leave / new deal** starts over with new cards and a new bot decision.
+
+Browser refresh restores your submitted layout. The current deal is kept in the
+browser tab and expires on the server after two hours; server restarts lose it.
+There is no account recovery or real-money handling. The previous multiplayer
+room API remains for compatibility, but the website presents only the duel.
 
 ## Hosting for friends on different networks
 

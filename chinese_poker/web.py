@@ -7,7 +7,7 @@ import random
 import secrets
 import threading
 import time
-from .game import DECK, valid, score_table
+from .game import DECK, CATEGORIES, rank, score, valid, score_table
 from .model import PlacementModel
 
 PAGE = Path(__file__).with_name('web.html')
@@ -20,7 +20,9 @@ class Rooms:
         self.rooms = {}
         self.lock = threading.RLock()
 
-    def create(self, humans):
+    def create(self, humans, mode="table"):
+        if mode not in ("table", "duel") or (mode == "duel" and humans != 1):
+            raise ValueError("Duel requires one human")
         if type(humans) is not int or not 1 <= humans <= 4:
             raise ValueError('Choose 1–4 human seats')
         with self.lock:
@@ -30,11 +32,11 @@ class Rooms:
                 raise ValueError('Room limit reached; retry later')
             room_id = secrets.token_hex(6)
             deck = random.SystemRandom().sample(DECK, 52)
-            hands = [deck[i:i+13] for i in range(0, 52, 13)]
+            hands = [deck[i:i+13] for i in range(0, 26 if mode == "duel" else 52, 13)]
             arrangements = [None] * humans + [
                 self.model.predict(h, random.Random(secrets.randbits(128)), 64)
                 for h in hands[humans:]]
-            self.rooms[room_id] = {'created': now, 'humans': humans, 'hands': hands,
+            self.rooms[room_id] = {'created': now, 'mode': mode, 'humans': humans, 'hands': hands,
                                    'arrangements': arrangements, 'tokens': []}
             return self.join(room_id)
 
@@ -61,16 +63,31 @@ class Rooms:
             ready = all(a is not None for a in room['arrangements'])
             result = {'room': room_id, 'seat': seat, 'hand': room['hands'][seat],
                       'humans': room['humans'], 'joined': len(room['tokens']),
+                      'mode': room['mode'], 'own_arrangement': room['arrangements'][seat],
+                      'policy': 'Saved naive Bayes model; 64 legal candidates',
                       'submitted': [a is not None for a in room['arrangements']], 'ready': ready}
             if ready:
                 result['arrangements'] = room['arrangements']
-                result['scores'] = score_table(room['hands'], room['arrangements'])
+                if room['mode'] == 'duel':
+                    points, outcomes = score(room['hands'][0], room['arrangements'][0],
+                                             room['hands'][1], room['arrangements'][1])
+                    result['scores'] = [
+                        {'legal': True, 'points': points * sign,
+                         **{name + '_score': outcomes[j] * sign
+                            for j, name in enumerate(('back', 'middle', 'front'))}}
+                        for sign in (1, -1)]
+                    result['categories'] = [[CATEGORIES[rank(row)[0]] for row in rows]
+                                            for rows in room['arrangements']]
+                    result['winner'] = 'You' if points > 0 else 'Trained bot' if points < 0 else 'Tie'
+                    result['scoring'] = 'duel: +1 win, 0 tie, -1 loss per row; no monetary payout'
+                else:
+                    result['scores'] = score_table(room['hands'], room['arrangements'])
             return result
 
     def submit(self, room_id, token, rows):
         with self.lock:
             room, seat = self.authenticated(room_id, token)
-            if room['arrangements'][seat] is not None:
+            if room['arrangements'][seat] is not None and room['mode'] != 'duel':
                 raise ValueError('This seat already submitted')
             if not isinstance(rows, list) or not all(isinstance(row, list) and
                     all(isinstance(c, str) for c in row) for row in rows):
@@ -117,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             rooms = self.server.rooms
             if self.path == '/api/create':
-                result = rooms.create(data['humans'])
+                result = rooms.create(data.get('humans', 1), data.get('mode', 'table'))
             elif self.path == '/api/join':
                 result = rooms.join(data['room'])
             elif self.path == '/api/state':

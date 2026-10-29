@@ -90,8 +90,14 @@ foul penalties, conservation of payout units and model inference. The old pairwi
 python -m chinese_poker.web --host 0.0.0.0 --port 8000
 ```
 
-Create a room for 1–4 humans; trained bots fill the remaining seats. Share the room
-code, assign your cards to rows, and lock a legal arrangement. Opponent cards stay
-hidden until everyone submits. Download the completed deal JSON to cross-check it.
-See [playtesting and hosting instructions](docs/PLAYTESTING.md). The server is a
-private test prototype; a GitHub push does not deploy it to a public website.
+The website now opens a dedicated **you vs. trained bot** test. Each receives 13
+cards; the other 26 cards are unused. Arrange your cards and compare. Each row
+scores +1 for a win, 0 for a tie, -1 for a loss; the highest total wins. This
+head-to-head test has no monetary payout and does not alter four-player training
+or competition evaluation.
+
+After revealing the bot, change your arrangement and compare again against its
+fixed combination. This is an intentional diagnostic tool, not blind competitive
+play. Download each comparison JSON before changing it if you want to retain it.
+See [playtesting instructions](docs/PLAYTESTING.md). The model is not retrained by
+browser play, and the site is not deployed by a GitHub push.

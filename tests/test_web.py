@@ -42,6 +42,39 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(sum(s['reward_units'] for s in state['scores']), 0)
         self.assertTrue(all(s['legal'] for s in state['scores']))
 
+    def test_duel_repeated_combinations_keep_bot_fixed(self):
+        model = PlacementModel.load(MODEL)
+        with patch.object(model, 'predict', wraps=model.predict) as predict:
+            rooms = Rooms(model)
+            credentials = rooms.create(1, 'duel')
+            self.assertEqual(predict.call_count, 1)
+            room_id, token = credentials['room'], credentials['token']
+            before = rooms.state(room_id, token)
+            self.assertEqual(len(before['submitted']), 2)
+            self.assertNotIn('arrangements', before)
+            rng = random.Random(19)
+            rows = list(map(list, random_legal(before['hand'], rng)))
+            first = rooms.submit(room_id, token, rows)
+            self.assertEqual(len(first['scores']), 2)
+            self.assertEqual(first['own_arrangement'], rows)
+            self.assertEqual(sum(r['points'] for r in first['scores']), 0)
+            self.assertEqual(len({c for a in first['arrangements'] for row in a for c in row}), 26)
+            bot = first['arrangements'][1]
+            other = list(map(list, random_legal(before['hand'], rng)))
+            second = rooms.submit(room_id, token, other)
+            self.assertEqual(second['arrangements'][1], bot)
+            self.assertEqual(second['own_arrangement'], other)
+            self.assertEqual(predict.call_count, 1)
+            from chinese_poker.game import rank
+            expected = sum((rank(a) > rank(b)) - (rank(a) < rank(b))
+                           for a, b in zip(other, bot))
+            self.assertEqual(second['scores'][0]['points'], expected)
+            with self.assertRaises(ValueError):
+                rooms.submit(room_id, token, [[], [], []])
+            self.assertEqual(rooms.state(room_id, token)['own_arrangement'], other)
+            with self.assertRaises(ValueError):
+                rooms.create(2, 'duel')
+
     def test_frontend_is_safe_for_legacy_codepages(self):
         source = PAGE.read_bytes()
         # ASCII-safe suit paths and JS escapes survive Windows legacy encodings.
