@@ -13,7 +13,7 @@ def write(path, records):
     if not records:
         raise ValueError('Refusing empty report')
     with path.open('w', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(records[0]))
+        writer = csv.DictWriter(stream, fieldnames=list(records[0]), lineterminator='\n')
         writer.writeheader()
         writer.writerows(records)
 
