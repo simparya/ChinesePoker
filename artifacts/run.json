@@ -1,0 +1,9 @@
+{
+  "train": 1000,
+  "matches": 200,
+  "candidates": 64,
+  "seed": 20261029,
+  "output": ".",
+  "scoring_version": "four_player_3_1_minus1_minus3_ties_plus1",
+  "legal_predictions": 800
+}

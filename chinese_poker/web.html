@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chinese Poker Playtest</title>
+<style>
+body{font:17px system-ui;max-width:920px;margin:36px auto;padding:0 18px;background:#10251e;color:#f2f5ed}
+button,input,select{font:inherit;padding:9px;border-radius:6px;margin:4px}button{cursor:pointer;background:#e4c37a;color:#17261d;border:0}
+.card{display:inline-flex;flex-direction:column;background:#fff;color:#17261d;padding:10px;margin:6px;border-radius:8px;font-weight:700}
+pre{white-space:pre-wrap;background:#193a2e;padding:15px;border-radius:8px}#message{color:#ffdc86}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:10px;border-bottom:1px solid #577166}
+</style>
+<h1>Chinese Poker Playtest</h1><p>Arrange back (5), middle (5), front (3). Back ≥ middle ≥ front. Remaining seats use the same learned bot.</p>
+<section id="lobby"><label>Human players <select id="humans"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label><button id="create">Create deal</button><br>
+<label>Room code <input id="roomCode" maxlength="12"></label><button id="join">Join friend</button></section>
+<p id="message" role="status"></p><section id="game" hidden><h2 id="roomTitle"></h2><p>Share only the room code with your friend. Your seat is kept in this browser tab.</p>
+<div id="cards"></div><p id="counts"></p><button id="submit">Lock arrangement</button><button id="refresh">Refresh results</button>
+<div id="results"></div><button id="download" hidden>Download deal JSON</button><button id="leave">Leave / new deal</button></section>
+<script>
+let auth=JSON.parse(sessionStorage.getItem('pokerSeat')||'null'),lastState;
+const $=id=>document.getElementById(id);
+async function api(path,data){let r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let b=await r.json();if(!r.ok)throw Error(b.error);return b;}
+function message(t){$('message').textContent=t;}
+function counts(){let n=[0,0,0];document.querySelectorAll('.slot').forEach(s=>n[Number(s.value)]++);$('counts').textContent=`Back ${n[0]}/5 · Middle ${n[1]}/5 · Front ${n[2]}/3`;}
+async function enter(path,data){try{auth=await api(path,data);sessionStorage.setItem('pokerSeat',JSON.stringify(auth));$('cards').replaceChildren();await refresh();}catch(e){message(e.message);}}
+async function refresh(){if(!auth)return;try{lastState=await api('state',auth);$('lobby').hidden=true;$('game').hidden=false;$('roomTitle').textContent=`Room ${auth.room} · You are player ${lastState.seat+1}`;
+if(!$('cards').children.length){lastState.hand.forEach((card,i)=>{let box=document.createElement('label');box.className='card';box.append(document.createTextNode(card));let select=document.createElement('select');select.className='slot';select.dataset.card=card;['Back','Middle','Front'].forEach((v,j)=>select.add(new Option(v,j)));select.value=i<5?0:i<10?1:2;select.onchange=counts;box.append(select);$('cards').append(box);});counts();}
+let submitted=lastState.submitted[lastState.seat];$('submit').disabled=submitted;document.querySelectorAll('.slot').forEach(s=>s.disabled=submitted);
+message(lastState.ready?'Deal complete.':`${lastState.joined}/${lastState.humans} humans joined; ${lastState.submitted.filter(Boolean).length}/4 arrangements locked.`);
+if(lastState.ready){$('results').replaceChildren();lastState.scores.forEach((score,i)=>{let title=document.createElement('h3');title.textContent=`Player ${i+1}${i===lastState.seat?' (you)':''} · place ${score.final_position} · points ${score.points} · reward ${score.reward_units}`;let text=document.createElement('pre');text.textContent=['Back','Middle','Front'].map((v,j)=>`${v}: ${lastState.arrangements[i][j].join(' ')} → ${score[v.toLowerCase()+'_score']}`).join('\n');$('results').append(title,text);});$('download').hidden=false;}
+}catch(e){message(e.message);}}
+$('create').onclick=()=>enter('create',{humans:Number($('humans').value)});$('join').onclick=()=>enter('join',{room:$('roomCode').value.trim()});
+$('submit').onclick=async()=>{try{let rows=[[],[],[]];document.querySelectorAll('.slot').forEach(s=>rows[Number(s.value)].push(s.dataset.card));await api('submit',{...auth,rows});await refresh();}catch(e){message(e.message);}};
+$('refresh').onclick=refresh;$('leave').onclick=()=>{sessionStorage.removeItem('pokerSeat');location.reload();};
+$('download').onclick=()=>{let blob=new Blob([JSON.stringify(lastState,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`poker-${auth.room}.json`;link.click();URL.revokeObjectURL(url);};
+if(auth)refresh();setInterval(()=>{if(auth&&!lastState?.ready)refresh();},3000);
+</script></html>
