@@ -7,6 +7,14 @@ placement-point baseline. The old `chinese_poker/`, `data/` and `artifacts/` fol
 remain as clearly separate legacy experiments; do not use their scoring for this
 competition.
 
+## Human rules and company presentation
+
+Start with [rules.md](rules.md) for six practical tips, a proposed 60-second
+practice routine, a concrete safety fallback and an actual bot example.
+[The company brief](docs/COMPANY_BRIEF.md) explains the algorithm, pilot results,
+and the difference between a score ratio and a probability of winning. The
+manual shortcut is not validated as equivalent to the saved computational policy.
+
 ## Install and play
 
 ```sh
