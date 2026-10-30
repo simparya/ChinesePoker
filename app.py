@@ -1,20 +1,26 @@
 """Streamlit competition game: streamlit run app.py."""
-import html
 import json
 from pathlib import Path
 import time
-import numpy as np
-import pandas as pd
 import streamlit as st
 from game.cards import label
-from game.deck import deal
-from game.hand_ranking import load_rules, rank, category
-from game.layout import enumerate_layouts, valid
-from game.scoring import score_table
-from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
-from agents.monte_carlo_optimizer import optimize, utilities
-from agents.rule_distiller import choose
-from agents.orchestrator import Orchestrator
+
+
+def load_runtime():
+    """Import numerical libraries after the page shell can display progress/errors."""
+    global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
+    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, Orchestrator
+    import numpy as np
+    import pandas as pd
+    from game.deck import deal
+    from game.hand_ranking import load_rules, rank, category
+    from game.layout import enumerate_layouts, valid
+    from game.scoring import score_table
+    from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
+    from agents.monte_carlo_optimizer import optimize
+    from agents.rule_distiller import choose
+    from agents.orchestrator import Orchestrator
+
 
 ROOT=Path(__file__).resolve().parent
 ROW_NAMES=('Front','Middle','Back')
@@ -43,6 +49,7 @@ def load_model(name,rules):
 
 
 def start_round(difficulty,budget,seed):
+    load_runtime()
     rules=load_rules(ROOT/'config/rules.yaml');rng=np.random.default_rng(seed);hands=deal(rng)
     if difficulty=='Expert':
         dealer=Orchestrator(rules).decide(hands[0],rng=rng,budget=budget).layout
@@ -57,9 +64,19 @@ def start_round(difficulty,budget,seed):
 
 
 def main():
-    st.set_page_config(page_title='Two-deck Chinese Poker',layout='wide')
+    st.set_page_config(page_title='Two-deck Chinese Poker',layout='wide',initial_sidebar_state='expanded')
     st.title('Chinese Poker: human vs. AI dealer')
     st.write('Two physical decks. You face the dealer alongside two simulated opponents. The dealer wins ties; its objective is rows won out of nine.')
+    try:
+        with st.spinner('Loading game engine...'):
+            load_runtime()
+    except (ImportError, OSError) as exc:
+        st.error('The game engine could not load a required package. See the details below.')
+        st.code('python -m pip install -r requirements-play.txt')
+        st.info('If the error mentions Application Control, use an administrator-approved environment. The game does not require scikit-learn; training new rules does.')
+        with st.expander('Startup error details',expanded=True):
+            st.code(f'{type(exc).__name__}: {exc}')
+        return
     with st.sidebar:
         st.header('New round')
         difficulty=st.selectbox('Dealer difficulty',['Easy','Medium','Hard','Expert'])

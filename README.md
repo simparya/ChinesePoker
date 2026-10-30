@@ -23,6 +23,17 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
+To install only what is needed for gameplay with the supplied models, use
+`python -m pip install -r requirements-play.txt` instead. Scikit-learn is needed
+only for training new rules, not for loading or using the saved JSON policies.
+
+If Windows reports `DLL load failed` / `Application Control` for a scikit-learn
+module, update this repository and restart Streamlit: gameplay no longer imports
+that package. For rule training, use an administrator-approved installation;
+Python 3.12 is the tested runtime. Do not disable application-control policies.
+The app now shows its heading and a loading indicator before importing numerical
+libraries, and displays actionable startup errors if another package cannot load.
+
 Streamlit prints the local address. Choose Easy, Medium, Hard, or Expert and start
 a round. You receive 13 physical cards labelled with **copy A/B**. Manually assign
 each card to front/middle/back or swap two cards' rows. Your initial layout is

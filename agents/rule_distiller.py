@@ -3,7 +3,6 @@ from collections import Counter
 import json
 from pathlib import Path
 import numpy as np
-from sklearn.tree import DecisionTreeClassifier
 from .tradeoff_evaluator import RECIPES, DESCRIPTIONS, recipe_index
 
 FEATURE_NAMES = ('pairs', 'trips', 'quads_or_more', 'max_rank_count', 'max_suit_count',
@@ -46,6 +45,16 @@ def predict_recipe(model, hand):
 
 
 def train_models(x, y, weights, seed=0):
+    # Saved JSON policy inference must not load sklearn's native DLLs.
+    # Import training dependencies only when the user explicitly retrains.
+    try:
+        from sklearn.tree import DecisionTreeClassifier
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            'Rule training requires a working scikit-learn installation. '
+            'Playing with saved models does not. Use an approved Python environment '
+            '(Python 3.12 was tested) or ask your administrator if Application Control blocks a DLL.'
+        ) from exc
     models = {}
     for name, leaves, depth in (('simple',6,3), ('balanced',12,5), ('advanced',20,7)):
         tree = DecisionTreeClassifier(max_leaf_nodes=leaves,max_depth=depth,min_samples_leaf=2,random_state=seed)

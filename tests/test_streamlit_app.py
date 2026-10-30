@@ -28,3 +28,18 @@ def test_hard_and_expert_available():
         app.sidebar.button[0].click().run()
         assert not app.exception
         assert sum('<svg' in m.value for m in app.markdown)==13
+
+
+def test_startup_import_failure_is_visible(tmp_path):
+    # Render the actual app with a simulated native dependency load failure.
+    wrapper=tmp_path/'blocked_app.py'
+    wrapper.write_text('''import app
+from unittest.mock import patch
+with patch.object(app, 'load_runtime', side_effect=ImportError("DLL load failed: simulated startup failure")):
+    app.main()
+''')
+    app=AppTest.from_file(str(wrapper),default_timeout=30).run()
+    assert not app.exception
+    assert app.title[0].value=='Chinese Poker: human vs. AI dealer'
+    assert any('could not load' in error.value for error in app.error)
+    assert any('requirements-play.txt' in block.value for block in app.code)
