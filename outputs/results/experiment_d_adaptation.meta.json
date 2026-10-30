@@ -1,0 +1,18 @@
+{
+  "rules": {
+    "num_decks": 2,
+    "five_of_a_kind": "above_straight_flush",
+    "wheel_straight": true,
+    "duplicate_suit_flush": true,
+    "foul_on_equal": false,
+    "tie_winner": "dealer",
+    "fouled_hand": "loses_all_rows",
+    "reveal_opponent_hands_after_round": true
+  },
+  "rules_hash": "311f116f",
+  "rounds": 150,
+  "matches": 8,
+  "seed": 4001,
+  "budget": 6000,
+  "seconds": 31.422462940216064
+}
