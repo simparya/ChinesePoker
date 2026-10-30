@@ -8,6 +8,7 @@
     python main.py train-rules
     python main.py evaluate --tables 4000         # held-out validation of the rulesets
     python main.py report
+    python main.py rulebook                       # writes DEALER_RULES.md (final dealer rules)
 """
 from __future__ import annotations
 
@@ -107,6 +108,11 @@ def cmd_evaluate(cfg, args):
     final_validation(cfg, _factory(cfg, args), n_tables=args.tables, seed=args.seed)
 
 
+def cmd_rulebook(cfg, args):
+    from evaluation.rulebook import write_rulebook
+    print("wrote", write_rulebook(cfg))
+
+
 def cmd_report(cfg, args):
     from evaluation.reports import write_report
     print("wrote", write_report(cfg))
@@ -115,7 +121,7 @@ def cmd_report(cfg, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["benchmark", "pools", "tournament", "exp-b", "exp-c", "exp-d", "pruning",
-                                    "gen-data", "train-rules", "evaluate", "report"])
+                                    "gen-data", "train-rules", "evaluate", "report", "rulebook"])
     ap.add_argument("--rules-config", default=None, help="path to rules.yaml")
     ap.add_argument("--pool-size", type=int, default=60_000)
     ap.add_argument("--tables", type=int, default=2000)
@@ -130,7 +136,8 @@ def main():
     cfg = load_rules(args.rules_config)
     print(f"rules hash {cfg.short_hash()}: {cfg.to_dict()}")
     {"benchmark": cmd_benchmark, "pools": cmd_pools, "tournament": cmd_tournament, "gen-data": cmd_gen_data,
-     "train-rules": cmd_train_rules, "evaluate": cmd_evaluate, "report": cmd_report}.get(args.cmd, cmd_exp)(cfg, args)
+     "train-rules": cmd_train_rules, "evaluate": cmd_evaluate, "report": cmd_report,
+     "rulebook": cmd_rulebook}.get(args.cmd, cmd_exp)(cfg, args)
 
 
 if __name__ == "__main__":
