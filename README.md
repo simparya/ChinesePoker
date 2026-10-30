@@ -1,103 +1,163 @@
-# Chinese Poker: symmetric machine learning baseline
+# Chinese Poker: two-deck optimization and rule discovery
 
-Python 3.12+, standard library only. No services, API keys or dependencies required.
+A Python 3.11+ research MVP for **one dealer versus three opponents**, using two
+standard decks (104 physical cards). The dealer's objective is **row comparisons
+won out of nine**, counting ties as wins. This supersedes the earlier single-deck,
+placement-point baseline. The old `chinese_poker/`, `data/` and `artifacts/` folders
+remain as clearly separate legacy experiments; do not use their scoring for this
+competition.
+
+## Install and play
 
 ```sh
-cd /workspace/ChinesePoker
-python -m unittest discover -s tests -v
-python -m chinese_poker.run --train 1000 --matches 200 --candidates 64 --seed 20261029
+git clone https://github.com/simparya/ChinesePoker.git
+cd ChinesePoker
+python -m venv .venv
 ```
 
-This regenerates the checked-in CSVs and model. Use `--output /tmp/poker-run`
-for experiments without overwriting them. Use the existing isolated checkout; no worktree needed.
+Activate `.venv` (`.venv\Scripts\activate` on Windows, `source .venv/bin/activate`
+on macOS/Linux), then:
 
-## Current competition scoring
+```sh
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
 
-Four players receive disjoint 13-card hands from one shuffled 52-card deck.
-Back (5) >= middle (5) >= front (3) is mandatory. Standard high-poker ranks and
-kickers apply, with ace-low straights. Suits do not break ties. Front recognizes
-only high card, pair and trips. Missing kickers are padded with zeros when comparing
-front with middle. No royalties, scoop bonuses or special 13-card hands.
+Streamlit prints the local address. Choose Easy, Medium, Hard, or Expert and start
+a round. You receive 13 physical cards labelled with **copy A/B**. Manually assign
+each card to front/middle/back or swap two cards' rows. Your initial layout is
+random and legal. Submit to reveal the AI dealer and the two other simulated
+players. The nine comparisons show dealer wins, opponent wins, and dealer-favored
+ties. Start another round with a different seed for new cards.
 
-Each row ranks all four players: +3, +1, -1, -3 from strongest to weakest.
-Following the supplied tie rule, **every tied player gets +1**, even for a tie
-at the bottom. Ties consume occupied positions: a two-way first-place tie gives
-+1,+1,-1,-3. These row scores need not sum to zero.
+Hard loads the supplied distilled JSON model; Expert enumerates every legal
+layout and uses a configurable Monte Carlo budget. The paired comparison button
+uses one dealer hand and shared scenarios for all three distilled policies and
+the full optimizer. No hidden cards or AI arrangements appear before you commit.
+Completed human rounds are logged locally to ignored `outputs/human_games/` and
+are **not included in formal tournament statistics**.
 
-The three row scores are summed before ranking final results. Net reward units
-are +2,+1,-1,-2: fourth pays first 2 units; third pays second 1 unit.
-Final-score ties average the occupied payout slots (a provisional settlement
-convention because final payout ties were not specified). This keeps money zero-sum.
-Rewards are simulated units; there is no real-money integration.
+## Rules that still need confirmation
 
-A foul receives **-6 once as its total deal score**, with zero row scores;
-it is excluded from row competition by ranking below all legal hands. Remaining
-legal players receive the strongest available positions. A -6 total can outrank
-a legal -9: fouls are not automatically disqualified under this interpretation.
-Confirm these foul details against the official rules before competition deployment.
+Edit [config/rules.yaml](config/rules.yaml). Defaults are explicitly provisional:
 
-## Model and strategy scope
+- `five_of_a_kind: forbidden`: such rows are rejected. Set `highest` to rank it
+  above a straight flush. This is a ranking convention, not a silent assumption.
+- `duplicate_faces: allow`: identical rank/suit copies may occur in a row.
+  `forbid_within_row` disallows that without confusing distinct physical cards.
+- `equal_rows_legal: true`: back >= middle >= front. Set false for strict strength
+  ordering. Cross-size comparisons use zero-padded kicker tuples.
 
-Categorical naive Bayes learns placements from 1,000 randomly sampled legal
-arrangements. Features are card rank, suit, same-rank count and same-suit count.
-At inference it selects the highest learned likelihood among 64 random legal
-candidates. All four bots use the **same trained model and candidate budget**,
-with independent random streams. Each sees only its own cards.
+The three-card front recognizes high card, pair and trips only. Suits never break
+ties. Every deal uses 52 distinct IDs from the 104-card composition; each face has
+exactly two copies. The remaining 52 physical cards are undealt. No royalties,
+scoops, rank-position money payouts or invented foul scores are used. Fouled
+layouts are rejected and their frequency is reported, rather than assigned an
+unconfirmed reward. Changing rules requires retraining the distilled models.
 
-This is symmetric evaluation, not reward-trained self-play. Training remains the
-requested initial baseline without expert strategy. No claim is made that it optimizes
-final payout. The scorer and exports now support later reward-based improvements.
-Legality is enforced before action selection, so fouls are prevented rather than
-learned through penalties. Exhausting sampling raises an error rather than submitting
-a foul. Random references are not optimal ground truth.
+## Reproduce the pilot
 
-Front trips are not forced: they require middle and back to be at least as strong,
-and higher opponent trips can still beat them. Judge this choice by final payout,
-not front-row score alone. `failure_groups.csv` groups all three row categories
-and sorts them by average final reward; check sample counts before drawing conclusions.
+```sh
+python -m pytest -q
+python main.py train --train-deals 96 --budget 16 --seed 10413
+python main.py evaluate --test-deals 24 --budget 16 --seed 10413
+python main.py experiments --benchmark-deals 4 --adaptation-rounds 16 --seed 10413
+```
 
-## Outputs
+Or run all stages with `python main.py all`. Output files are overwritten;
+use `--output outputs/another_run` for separate experiments. `requirements-tested.txt`
+records the top-level versions used here. Seeds and actual rules are stored with
+every experiment. Runtime values naturally vary; utility/count results reproduce
+with the same dependency versions, configuration and seeds.
 
-| File | Contents |
+Larger evaluation (potentially hours of CPU time):
+
+```sh
+python main.py all --train-deals 2000 --test-deals 1000 --budget 128 --opponent-budget 8 --benchmark-deals 50 --adaptation-rounds 200 --seed 20413 --output outputs/large
+```
+
+Do not tune on the included test seed and call it independent evidence. Use a new
+seed after modifying a policy, and use independent adaptation-sequence replications
+for statistical inference. To test alternative conventions, use `--rules path.yaml`
+and a separate `--output` directory. The application uses `config/rules.yaml` and
+`outputs/models/`; keep their settings consistent.
+
+## Modules and six-agent architecture
+
+| Module | Responsibility |
 | --- | --- |
-| `data/training.csv` | Training 13-card hands and legal 5-5-3 labels |
-| `data/test.csv` | 800 player-deals: reference/prediction, scores, reward, legality and accuracy |
-| `data/matchups.csv` | 800 player-deals with all four players' exact hands and arrangements |
-| `data/summary.csv` | Per-seat first-place rates, mean score/reward, foul rate and accuracy |
-| `data/worst_matchups.csv` | 30 worst player-deals sorted by final reward, then total score |
-| `data/failure_groups.csv` | Combination categories with sample count and final-result metrics |
-| `artifacts/model.json` | Learned counts; load via `PlacementModel.load(path)` |
-| `artifacts/run.json` | Seed, parameters, scoring version and legal-prediction count |
+| `game/` | Physical cards, conditional hand ranking, legality, dealing, dealer-favored ties |
+| `agents/exhaustive_searcher.py` | All 72,072 **labelled** front/middle/back partitions; repeated subset cache |
+| `agents/tradeoff_evaluator.py` | Balanced/concentrated/row-focused scoring and diversity pruning |
+| `agents/opponent_simulator.py` | Random, greedy, balanced, front, middle and budgeted MC opponents |
+| `agents/opponent_profiler.py` | Smoothed policy mixture from permitted coarse observations |
+| `agents/monte_carlo_optimizer.py` | Common-scenario expected row-win maximization and uncertainty |
+| `agents/rule_distiller.py` | Three shallow trees, a greedy decision list and threshold baseline |
+| `agents/orchestrator.py` | Central coordination without distributed or conversational agents |
+| `training/` | Optimizer-labelled physical layouts, utilities, gaps and rule training |
+| `evaluation/` | Paired tournaments, budget/pruning/adaptation experiments, intervals and reports |
+| `app.py` | Four-player Streamlit human game and paired policy comparison |
 
-`first_place_rate_including_ties` counts tied winners; rates can sum above 100%.
-`sole_first_place_rate` counts outright wins only. `mean_reward_units` is the
-primary final-outcome metric. Scores within a deal are correlated; 800 player-deals
-are not 800 independent games. Per-deal results are observations, not estimated
-win probabilities for repeated plays of that hand.
+Opponents see **only their own hand, public rules and their own random stream**.
+MC opponents sample hypothetical unknown hands from the full deck excluding their
+own hand, never the actual hidden dealer hand. Dealer scenarios exclude its known
+13 cards and draw three hands without replacement from the remaining 91 cards.
+The MC opponent's smaller budget is configurable with `--opponent-budget`.
 
-Exact reference accuracy means all three rows match the random legal label.
-Card-slot accuracy is the fraction of 13 cards assigned to the same row as that
-label. Neither measures optimal-play accuracy. No exact training hand appears in
-the test set. Use new held-out seeds when tuning future policies.
+The full optimizer evaluates all legal layouts using sorted row-strength empirical
+CDFs, rather than a Python loop per layout/scenario. Candidate utilities use the
+same sampled tables (common random numbers). Optional adaptive allocation adds
+tables when the leading pair is close, up to an explicit maximum budget. Reported
+within-decision confidence intervals are **selection-biased diagnostics**, not
+out-of-sample guarantees for the selected maximum.
 
-Tests cover categories, kickers, front restrictions, legality, scoring, tie cases,
-foul penalties, conservation of payout units and model inference. The old pairwise
-`score` helper remains for compatibility but is not used by the competition runner.
+## Deliverables and interpretation
 
-## Browser playtesting with friends
+- `outputs/datasets/training.csv`: physical dealer hands, candidate layouts,
+  optimizer choices, estimated utilities, utility gaps, features and assumptions.
+- `outputs/datasets/testing.csv`: 144 held-out physical tables and opponent arrangements.
+- `outputs/models/`: JSON decision trees/lists, without executable pickle files.
+- `outputs/rules/simple_rules.md`: 6 conditional rules in this pilot.
+- `outputs/rules/balanced_rules.md`: 12 rules.
+- `outputs/rules/advanced_rules.md`: 20 rules.
+- `outputs/results/tournament.csv`: held-out tables and all policies' actual outcomes.
+- `outputs/results/summary.csv`: scores/rates, 95% CIs, paired MC gaps and timings.
+- `outputs/results/policy_comparison.csv`: overall comparisons and ratios to MC.
+- `outputs/results/hand_categories.csv`: duplicate-heavy and other subgroup results.
+- `outputs/results/report.md`, `diagnostics.md`, `performance.png`: measured findings.
+- `outputs/results/audit.json`: independently checked exports and held-out split.
+- `docs/MILESTONES.md`: milestone evidence and unresolved manual-rule objective.
+- `outputs/results/optimization_benchmark.csv`: budgets 4/16/64 and pruning regret.
+- `outputs/results/adaptation.csv`: stationary/shifted policy-mixture diagnostics.
 
-```sh
-python -m chinese_poker.web --host 0.0.0.0 --port 8000
-```
+Training and test dealer hands are explicitly disjoint. Every policy sees the
+same held-out table for each round/population, and the optimizer never sees those
+actual evaluation layouts when deciding. The six populations include random,
+greedy, balanced, MC, mixed and an unseen MC/middle-heavy shift. MC opponents are
+held out from the rule-generation population. Overall intervals cluster all
+population configurations by dealt round; individual rows are not independent
+samples. Per-population intervals use dealt tables. The probability of >=5 wins
+is secondary; average wins out of nine is primary.
 
-The website now opens a dedicated **you vs. trained bot** test. Each receives 13
-cards; the other 26 cards are unused. Arrange your cards and compare. Each row
-scores +1 for a win, 0 for a tie, -1 for a loss; the highest total wins. This
-head-to-head test has no monetary payout and does not alter four-player training
-or competition evaluation.
+The printed rules specify deterministic **actual-card selection**, including tie
+resolution, and always select a legal layout when one exists under the rules.
+However, their allocation recipes still search the legal partition set. They are
+compact computational policies, **not yet validated fast unaided human rules**.
+The final competition objective of a simple manual policy performing nearly as
+well as the optimizer is therefore still a research question, not a completed
+claim. The included pilot is small and cannot establish broad superiority,
+optimality, or reliable adaptation. See the actual held-out report before judging
+how close the distilled policies perform.
 
-After revealing the bot, change your arrangement and compare again against its
-fixed combination. This is an intentional diagnostic tool, not blind competitive
-play. Download each comparison JSON before changing it if you want to retain it.
-See [playtesting instructions](docs/PLAYTESTING.md). The model is not retrained by
-browser play, and the site is not deployed by a GitHub push.
+## Tests and legacy interface
+
+Tests cover exact enumeration with no duplicates/omissions, physical composition,
+all poker categories, five-of-a-kind settings, duplicate and equal-row settings,
+dealer ties, foul rejection, scenario reproducibility/leakage, pruning regret,
+profiling smoothing, rule legality, and complete Streamlit rounds.
+
+The previous `python -m chinese_poker.web` interface remains a **legacy single-deck
+one-on-one diagnostic**. Start `streamlit run app.py` for the current two-deck,
+four-player competition environment. GitHub Pages cannot host this Python backend;
+a Python-capable host is needed for sharing. Use a private HTTPS deployment for
+human testing; no public deployment or real-money system is provided.

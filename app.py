@@ -1,0 +1,150 @@
+"""Streamlit competition game: streamlit run app.py."""
+import html
+import json
+from pathlib import Path
+import time
+import numpy as np
+import pandas as pd
+import streamlit as st
+from game.cards import label
+from game.deck import deal
+from game.hand_ranking import load_rules, rank, category
+from game.layout import enumerate_layouts, valid
+from game.scoring import score_table
+from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
+from agents.monte_carlo_optimizer import optimize, utilities
+from agents.rule_distiller import choose
+from agents.orchestrator import Orchestrator
+
+ROOT=Path(__file__).resolve().parent
+ROW_NAMES=('Front','Middle','Back')
+SUIT_PATHS={
+ 'c':'M-3 1 C-12 5-12-6-5-5 C-10-15 10-15 5-5 C12-6 12 5 3 1 L5 9 H-5 Z',
+ 'd':'M0-11 8 0 0 11-8 0Z',
+ 'h':'M0 10 C-3 6-11 1-10-5 C-9-12-2-12 0-6 C2-12 9-12 10-5 C11 1 3 6 0 10Z',
+ 's':'M0-11 C-3-7-11-2-10 3 C-9 9-3 8-1 4 L-4 11 H4 L1 4 C3 8 9 9 10 3 C11-2 3-7 0-11Z'}
+
+
+def card_svg(card):
+    name=label(card);face,suit,_,copy=name
+    face='10' if face=='T' else face
+    color='#b72238' if suit in 'dh' else '#18232c'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 140" role="img" aria-label="{name}" style="width:100%;max-width:96px"><rect x="1" y="1" width="98" height="138" rx="6" fill="#fffdf6" stroke="#bcb9b0"/><g fill="{color}" font-family="Arial,sans-serif"><text x="8" y="23" font-size="19" font-weight="bold">{face}</text><path d="{SUIT_PATHS[suit]}" transform="translate(50 70) scale(2)"/><text x="8" y="128" font-size="11">Copy {copy}</text></g></svg>'
+
+
+def load_model(name,rules):
+    path=ROOT/f'outputs/models/{name}.json'
+    if not path.exists():
+        raise ValueError('Generate the rules first: python main.py train')
+    payload=json.loads(path.read_text(encoding='utf-8'))
+    if payload['training']['rules']!=rules.metadata():
+        raise ValueError('Rules changed: retrain models for current config/rules.yaml')
+    return payload['model']
+
+
+def start_round(difficulty,budget,seed):
+    rules=load_rules(ROOT/'config/rules.yaml');rng=np.random.default_rng(seed);hands=deal(rng)
+    if difficulty=='Expert':
+        dealer=Orchestrator(rules).decide(hands[0],rng=rng,budget=budget).layout
+    elif difficulty=='Hard':
+        dealer=choose(enumerate_layouts(hands[0],rules),load_model('balanced',rules))
+    else:
+        dealer=arrange(hands[0],'random' if difficulty=='Easy' else 'balanced',rules,rng)
+    layouts=[dealer,None,arrange(hands[2],'balanced',rules,rng),arrange(hands[3],'greedy',rules,rng)]
+    initial=arrange(hands[1],'random',rules,rng)
+    return {'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
+            'layouts':layouts,'initial':initial,'revealed':False,'comparison':None,'budget':budget}
+
+
+def main():
+    st.set_page_config(page_title='Two-deck Chinese Poker',layout='wide')
+    st.title('Chinese Poker: human vs. AI dealer')
+    st.write('Two physical decks. You face the dealer alongside two simulated opponents. The dealer wins ties; its objective is rows won out of nine.')
+    with st.sidebar:
+        st.header('New round')
+        difficulty=st.selectbox('Dealer difficulty',['Easy','Medium','Hard','Expert'])
+        budget=st.number_input('Expert scenario tables',min_value=2,max_value=512,value=16,step=2)
+        seed=st.number_input('Round seed',min_value=0,value=10413,step=1)
+        if st.button('Start game / new round'):
+            try:
+                with st.spinner('Dealing and arranging AI cards...'):
+                    game=start_round(difficulty,int(budget),int(seed))
+                for key in list(st.session_state):
+                    if key.startswith(('row_','swap_')):del st.session_state[key]
+                st.session_state.game=game
+            except ValueError as exc:st.error(str(exc))
+        st.caption('Change the seed for a different deal. Configurable conventions are in config/rules.yaml.')
+    if 'game' not in st.session_state:
+        st.info('Choose a difficulty, then start a game.');return
+    game=st.session_state.game;rules=load_rules(ROOT/'config/rules.yaml')
+    if rules.metadata()!=game['rules']:
+        st.error('Rules changed during play. Start a new round.');return
+    st.caption(f"Round seed {game['seed']} | {game['difficulty']} dealer. Copy A/B identifies each physical card.")
+    human=game['hands'][1]
+    for j,row in enumerate(game['initial']):
+        for c in row:
+            key=f'row_{c}'
+            if key not in st.session_state:st.session_state[key]=ROW_NAMES[j]
+    st.subheader('Your 13 cards')
+    if not game['revealed']:
+        with st.expander('Swap two cards between rows'):
+            first=st.selectbox('First card',human,format_func=label,key='swap_first')
+            second=st.selectbox('Second card',human,format_func=label,key='swap_second')
+            if st.button('Swap rows'):
+                st.session_state[f'row_{first}'],st.session_state[f'row_{second}']=st.session_state[f'row_{second}'],st.session_state[f'row_{first}']
+    for start in (0,7):
+        columns=st.columns(7)
+        for col,c in zip(columns,human[start:start+7]):
+            with col:
+                st.markdown(card_svg(c),unsafe_allow_html=True)
+                st.selectbox(label(c),ROW_NAMES,key=f'row_{c}',disabled=game['revealed'],label_visibility='collapsed')
+    proposed=tuple(tuple(c for c in human if st.session_state[f'row_{c}']==name) for name in ROW_NAMES)
+    st.write(' | '.join(f'{name}: {len(row)}/{size}' for name,row,size in zip(ROW_NAMES,proposed,(3,5,5))))
+    legal=valid(human,proposed,rules)
+    if not legal:st.warning('Fouled proposal: use 3/5/5 cards, front <= middle <= back, and the configured duplicate/five-of-a-kind conventions.')
+    if not game['revealed'] and st.button('Submit arrangement',disabled=not legal):
+        game['layouts'][1]=proposed;game['revealed']=True
+        game['score']=score_table(game['hands'],game['layouts'],rules)
+        logdir=ROOT/'outputs/human_games';logdir.mkdir(parents=True,exist_ok=True)
+        with (logdir/'games.jsonl').open('a',encoding='utf-8') as stream:
+            stream.write(json.dumps({'seed':game['seed'],'difficulty':game['difficulty'],'rules':game['rules'],
+                                     'hands':game['hands'],'layouts':game['layouts'],'score':game['score'],
+                                     'qualitative_only':True})+'\n')
+        st.rerun()
+    if not game['revealed']:
+        st.info('AI cards and arrangements remain hidden until you submit. Your initial layout is random and legal; edit it to test your own ideas.');return
+    score=game['score'];st.metric('Total dealer row wins',f"{score['dealer_wins']} / 9")
+    comparisons=[]
+    for opponent in range(3):
+        for j,name in enumerate(ROW_NAMES):
+            tied=score['ties'][opponent][j]
+            comparisons.append({'opponent':('You','Bot 2','Bot 3')[opponent],'row':name,
+                                'dealer':category(score['strengths'][0][j]),
+                                'opponent_hand':category(score['strengths'][opponent+1][j]),
+                                'result':'Tie - dealer wins' if tied else 'Dealer wins' if score['comparisons'][opponent][j] else 'Opponent wins'})
+    st.dataframe(pd.DataFrame(comparisons),hide_index=True)
+    for i,name in enumerate(('AI dealer','You','Bot 2','Bot 3')):
+        st.subheader(name)
+        for j,row in enumerate(game['layouts'][i]):
+            st.caption(f'{ROW_NAMES[j]} - {category(rank(row,rules))}')
+            st.markdown('<div style="display:flex;gap:8px">'+''.join(card_svg(c) for c in row)+'</div>',unsafe_allow_html=True)
+    st.download_button('Download completed round',json.dumps({k:v for k,v in game.items() if k!='comparison'},indent=2),file_name='human_game.json')
+    st.subheader('Distilled policy vs. full optimizer')
+    st.caption('Uses the same dealer hand and shared fresh opponent scenarios. These are Monte Carlo estimates, not outcomes against your submitted arrangement.')
+    if st.button('Run paired policy comparison'):
+        with st.spinner('Comparing legal layouts on common scenarios...'):
+            rng=np.random.default_rng(game['seed']+1000000);layouts=enumerate_layouts(game['hands'][0],rules)
+            sample=scenarios(layouts.hand,rules,DEFAULT_MIXTURE,rng,game['budget'])
+            full=optimize(layouts,DEFAULT_MIXTURE,rng,sampled=sample)
+            result=[{'policy':'Full optimizer','estimated_rows_won':full.expected_wins,'decision_seconds':full.seconds,'layout':full.layout}]
+            from agents.monte_carlo_optimizer import table_scores
+            for name in ('simple','balanced','advanced'):
+                started=time.perf_counter();rows=choose(layouts,load_model(name,rules))
+                strengths=np.array([rank(row,rules) for row in rows])
+                result.append({'policy':name,'estimated_rows_won':float(table_scores(strengths,sample).mean()),
+                               'decision_seconds':time.perf_counter()-started,'layout':rows})
+            game['comparison']=result
+    if game['comparison'] is not None:st.dataframe(pd.DataFrame(game['comparison']),hide_index=True)
+
+
+if __name__=='__main__':main()

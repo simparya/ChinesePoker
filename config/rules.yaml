@@ -1,0 +1,7 @@
+# Unconfirmed competition conventions. Every experiment records these values.
+five_of_a_kind: forbidden # forbidden | highest (above straight flush)
+duplicate_faces: allow   # allow | forbid_within_row
+# Same rank/suit from different decks remain different physical cards in BOTH modes.
+equal_rows_legal: true
+# Cross-size equal categories compare padded kickers; suits never break ties.
+# Front only recognizes high card/pair/trips. Dealer wins all comparison ties.

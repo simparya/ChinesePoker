@@ -1,3 +1,6 @@
+> Legacy single-deck interface. For the current 104-card four-player game, run
+> `python -m streamlit run app.py` and follow the repository README.
+
 # Play with friends and cross-check results
 
 This repository includes its own browser playtest interface, using exactly the

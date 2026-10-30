@@ -1,0 +1,64 @@
+policy,category,samples,mean_rows_won,mean_seconds,dimension
+advanced,three or more pairs,7,3.9761904761904763,0.0005624246907158738,rank_pattern
+advanced,other rank pattern,1,4.666666666666667,0.0003055105004629,rank_pattern
+advanced,no-duplicate,13,4.82051282051282,0.0004430204103649936,hand_category
+advanced,duplicate-heavy,3,5.222222222222222,0.0006367911113960722,hand_category
+advanced,contains trips,11,6.075757575757576,0.00031318634853844243,rank_pattern
+advanced,rank multiplicity >=4,5,6.833333333333333,0.0005182150332984233,rank_pattern
+advanced,duplicate,8,6.895833333333333,0.0003261212083694833,hand_category
+balanced,three or more pairs,7,4.142857142857143,0.00031480714295905,rank_pattern
+balanced,other rank pattern,1,4.666666666666667,0.0002795434999521833,rank_pattern
+balanced,no-duplicate,13,4.910256410256411,0.0003076946025966359,hand_category
+balanced,duplicate-heavy,3,5.333333333333333,0.0003052588333755222,hand_category
+balanced,contains trips,11,6.075757575757576,0.0003129377576469515,rank_pattern
+balanced,duplicate,8,6.895833333333333,0.0003273950834454271,hand_category
+balanced,rank multiplicity >=4,5,6.9,0.00032189163333285,rank_pattern
+balanced_rules,three or more pairs,7,4.119047619047619,0.0003221546192521309,rank_pattern
+balanced_rules,other rank pattern,1,4.666666666666667,0.00028895116702183334,rank_pattern
+balanced_rules,no-duplicate,13,4.897435897435898,0.0003154320899435436,hand_category
+balanced_rules,duplicate-heavy,3,5.333333333333333,0.00030842505536075,hand_category
+balanced_rules,contains trips,11,6.075757575757576,0.0003222894547158273,rank_pattern
+balanced_rules,duplicate,8,6.895833333333333,0.0003325130626307729,hand_category
+balanced_rules,rank multiplicity >=4,5,6.9,0.00031935586654673,rank_pattern
+decision_list,three or more pairs,7,4.119047619047619,0.0003204035000678262,rank_pattern
+decision_list,other rank pattern,1,4.666666666666667,0.00028657700022443336,rank_pattern
+decision_list,no-duplicate,13,4.897435897435898,0.0003125499873324564,hand_category
+decision_list,duplicate-heavy,3,5.333333333333333,0.0003065876112991611,hand_category
+decision_list,contains trips,11,6.075757575757576,0.0003180235455532697,rank_pattern
+decision_list,duplicate,8,6.895833333333333,0.00033253785412999583,hand_category
+decision_list,rank multiplicity >=4,5,6.9,0.00032311100009484,rank_pattern
+greedy,three or more pairs,7,2.5,0.0016297628095517142,rank_pattern
+greedy,no-duplicate,13,3.628205128205128,0.0015713623974172165,hand_category
+greedy,duplicate-heavy,3,3.7777777777777777,0.0013242317224163554,hand_category
+greedy,other rank pattern,1,4.666666666666667,0.00162345349963285,rank_pattern
+greedy,contains trips,11,4.757575757575758,0.0015314865757483167,rank_pattern
+greedy,rank multiplicity >=4,5,5.233333333333333,0.0013052742001187767,rank_pattern
+greedy,duplicate,8,5.270833333333333,0.0015005137708309167,hand_category
+mc,three or more pairs,7,4.309523809523809,2.439432412928649,rank_pattern
+mc,no-duplicate,13,5.115384615384615,2.4422854933460396,hand_category
+mc,other rank pattern,1,5.166666666666667,2.3991010924995257,rank_pattern
+mc,duplicate-heavy,3,5.444444444444445,2.3817316056109927,hand_category
+mc,contains trips,11,6.181818181818182,2.4217776924545737,rank_pattern
+mc,duplicate,8,6.895833333333333,2.425281383812641,hand_category
+mc,rank multiplicity >=4,5,6.933333333333334,2.436494940166449,rank_pattern
+random,other rank pattern,1,0.6666666666666666,1.5824666964666296e-05,rank_pattern
+random,no-duplicate,13,1.5128205128205128,1.4995807690026526e-05,hand_category
+random,three or more pairs,7,1.619047619047619,1.5210095235878335e-05,rank_pattern
+random,contains trips,11,1.621212121212121,1.4977363538161047e-05,rank_pattern
+random,duplicate,8,2.0,1.614295824007665e-05,hand_category
+random,duplicate-heavy,3,2.4444444444444446,1.4428833310375921e-05,hand_category
+random,rank multiplicity >=4,5,2.6333333333333333,1.606586665729992e-05,rank_pattern
+simple,three or more pairs,7,4.119047619047619,0.0003335619286146381,rank_pattern
+simple,other rank pattern,1,4.666666666666667,0.00032008650002045,rank_pattern
+simple,no-duplicate,13,4.897435897435898,0.00031920119232749743,hand_category
+simple,duplicate-heavy,3,5.333333333333333,0.00031934711104335554,hand_category
+simple,contains trips,11,6.075757575757576,0.0003167602120204485,rank_pattern
+simple,duplicate,8,6.895833333333333,0.0003361502499122,hand_category
+simple,rank multiplicity >=4,5,6.9,0.0003314953000274566,rank_pattern
+threshold,three or more pairs,7,3.357142857142857,0.0021189306666460667,rank_pattern
+threshold,no-duplicate,13,4.3076923076923075,0.0012657734486753256,hand_category
+threshold,other rank pattern,1,4.666666666666667,0.0002903789997313667,rank_pattern
+threshold,contains trips,11,5.166666666666667,0.001174657606139594,rank_pattern
+threshold,duplicate-heavy,3,5.333333333333333,0.0008546820553318278,hand_category
+threshold,duplicate,8,5.6875,0.0015264831669127958,hand_category
+threshold,rank multiplicity >=4,5,6.5,0.0006373678000575433,rank_pattern

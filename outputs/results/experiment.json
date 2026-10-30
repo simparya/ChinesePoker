@@ -1,0 +1,36 @@
+{
+  "training": {
+    "seed": 10413,
+    "training_deals": 96,
+    "budget": 16,
+    "rules": {
+      "five_of_a_kind": "forbidden",
+      "duplicate_faces": "allow",
+      "equal_rows_legal": true
+    },
+    "mixture": {
+      "random": 0.2,
+      "greedy": 0.2,
+      "balanced": 0.2,
+      "front": 0.2,
+      "middle": 0.2
+    },
+    "seconds": 58.71169422800085
+  },
+  "evaluation_seed": 110413,
+  "test_deals": 24,
+  "budget": 16,
+  "opponent_mc_budget": 4,
+  "rules": {
+    "five_of_a_kind": "forbidden",
+    "duplicate_faces": "allow",
+    "equal_rows_legal": true
+  },
+  "versions": {
+    "numpy": "2.3.5",
+    "pandas": "2.2.3",
+    "scipy": "1.17.0",
+    "scikit-learn": "1.8.0"
+  },
+  "timing_note": "Pilot decision times exclude shared enumeration; see optimization_benchmark.csv for measured enumeration costs."
+}
