@@ -178,6 +178,18 @@ include both winning frequency and all uses, including losses. Repeated layouts
 across populations are not independent dealer hands; the most frequent winning
 pattern is not a proven winning rule.
 
+## Starting-hand patterns and decision analysis
+
+Run `python -m evaluation.starting_hand_analysis` to connect the original 13-card
+rank groups (pairs, trips, singletons, high cards, suit counts and straight windows)
+to the final arrangements and outcomes. The
+[starting-hand analysis](outputs/results/dealer_starting_hand_analysis.md)
+ranks all observed structures and every final category combination with a win,
+with support counts and five real paired-table examples. CSVs separate test
+results from training-only five-pair examples. The report distinguishes original
+optimizer estimates, learned-tree traces and retrospective outcome comparisons;
+it does not invent rejected-candidate scores that were never logged.
+
 ## Tests and legacy interface
 
 Tests cover exact enumeration with no duplicates/omissions, physical composition,

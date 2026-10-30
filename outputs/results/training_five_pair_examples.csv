@@ -1,0 +1,5 @@
+deal_id,hand_labels,optimizer_layout,optimizer_rows_won,front_category,front_cards,middle_category,middle_cards,back_category,back_cards
+23,4s-A 5h-A 8c-A Th-A Jc-A Jh-A Kc-A 4c-B 5h-B 9d-B Th-B Qd-B Kc-B,"[[11, 81, 93], [14, 34, 38, 66, 86], [24, 36, 44, 60, 96]]",5.75,high card,4s-A 9d-B Qd-B,flush,5h-A Th-A Jh-A 5h-B Th-B,flush,8c-A Jc-A Kc-A 4c-B Kc-B
+56,2h-A 4h-A Kd-A As-A 4d-B 5s-B 9c-B 9h-B Tc-B Th-B Jd-B Kh-B Ah-B,"[[51, 89, 102], [2, 10, 61, 84, 86], [45, 67, 80, 82, 98]]",5.9375,pair,As-A Jd-B Ah-B,two pair,2h-A 4h-A 4d-B Tc-B Th-B,two pair,Kd-A 5s-B 9c-B 9h-B Kh-B
+60,3s-A 4c-A 5s-A Ac-A 3c-B 4d-B 6c-B 6h-B 8d-B 8h-B Qc-B Qd-B Kc-B,"[[7, 77, 78], [15, 61, 70, 92, 93], [8, 48, 56, 68, 96]]",5.937500000000001,pair,3s-A 8d-B 8h-B,pair,5s-A 4d-B 6h-B Qc-B Qd-B,flush,4c-A Ac-A 3c-B 6c-B Kc-B
+91,2h-A 2s-A 4c-A Ts-A Qs-A 4h-B 6d-B 6h-B 7d-B 8h-B Tc-B Jd-B Qh-B,"[[43, 89, 94], [2, 3, 8, 62, 73], [35, 69, 70, 78, 84]]",5.375,pair,Qs-A Jd-B Qh-B,two pair,2h-A 2s-A 4c-A 4h-B 7d-B,two pair,Ts-A 6d-B 6h-B 8h-B Tc-B
