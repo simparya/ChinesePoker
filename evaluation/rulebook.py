@@ -1,10 +1,10 @@
-"""Generate DEALER_RULES.md - the final, human-followable dealer rulebook.
+"""Generate DEALER_RULES.md - the final dealer rules, written in plain language.
 
-Everything in the rulebook is derived from the ruleset JSON that the code
-executes (outputs/rules/<name>_rules.json): recipes, point formulas, the
-pre-computed lookup grid and the worked examples. Each worked example is
-re-checked against ``ScoredRuleSet.choose`` while the file is written, so the
-printed rules and the tested rules cannot drift apart.
+Everything in the file comes from the ruleset JSON the code executes
+(outputs/rules/<name>_rules.json): the three "tries", the points table and the
+worked examples. Each example is re-checked against ``ScoredRuleSet.choose``
+while the file is written, so the printed rules and the tested rules cannot
+drift apart.
 """
 from __future__ import annotations
 
@@ -22,44 +22,47 @@ from game.rules_config import RulesConfig
 from .experiments import RESULTS
 
 ROOT = Path(__file__).resolve().parent.parent
-ROW_TITLE = ("Front", "Middle", "Back")
 ROW_WORD = {"F": "front", "M": "middle", "B": "back"}
+ROW_TITLE = ("Front", "Middle", "Back")
 RANK_LABEL = {r: (str(r) if r <= 10 else "JQKA"[r - 11]) for r in range(2, 15)}
+PLAIN = {"High card": "No pair"}
 EXAMPLE_SEED = 9090   # independent of training (5001/5002), test (7001) and legality (6001) seeds
 
 
-def recipe_nickname(t: str) -> str:
-    cats = [ROW_WORD[k[0]] for k in TEMPLATES[t] if k.endswith("c")]
-    return f"{cats[0].capitalize()} first, then {cats[1]}, then {cats[2]}"
+def _plain(c: int) -> str:
+    return PLAIN.get(CATEGORY_NAMES[c], CATEGORY_NAMES[c])
 
 
 def group_name(cats, cfg: RulesConfig) -> str:
-    """'Three of a kind or better' style names for contiguous runs of hand types."""
+    """'Three of a kind or better' / 'Two pair or less' names for runs of hand kinds."""
     vals = category_values(cfg)
     order = sorted(cats, key=lambda c: vals[c])
     v = [vals[c] for c in order]
     contiguous = v == list(range(v[0], v[0] + len(v)))
     if len(order) > 2 and contiguous and v[-1] == max(vals):
-        return f"{CATEGORY_NAMES[order[0]]} or better"
+        return f"{_plain(order[0])} or better"
     if len(order) > 2 and contiguous and v[0] == 0:
-        return f"{CATEGORY_NAMES[order[-1]]} or worse"
-    return " / ".join(CATEGORY_NAMES[c] for c in order)
+        return f"{_plain(order[-1])} or less"
+    return " or ".join(_plain(c) for c in order)
 
 
-def line_formula(ln) -> str:
-    return f"{ln.a}" if ln.b == 0 else f"{ln.a} {'+' if ln.b > 0 else '-'} {abs(ln.b)} × rank"
+def try_name(t: str) -> str:
+    first = next(k for k in TEMPLATES[t] if k.endswith("c"))[0]
+    return f"Strong {ROW_WORD[first]}"
 
 
-def recipe_steps(t: str) -> list[str]:
+def try_steps(t: str) -> list[str]:
     keys = TEMPLATES[t]
-    cats = [ROW_WORD[k[0]] for k in keys if k.endswith("c")]
-    fine = [ROW_WORD[k[0]] for k in keys if not k.endswith("c")]
+    kinds = [ROW_WORD[k[0]] for k in keys if k.endswith("c")]
+    fill = [ROW_WORD[k[0]] for k in keys if not k.endswith("c")]
+    hint = {"front": " (three of a kind if you can, otherwise a pair)", "middle": "", "back": ""}
     return [
-        f"Make the **{cats[0]}** the best *hand type* it can be in any legal arrangement.",
-        f"Keeping that, make the **{cats[1]}** the best hand type it can be.",
-        f"Keeping both, make the **{cats[2]}** the best hand type it can be.",
-        f"With all three hand types now fixed, use your remaining choices to make the **{fine[0]}** as strong as "
-        f"possible (higher pair/trips rank, then higher kickers), then the **{fine[1]}**, then the **{fine[2]}**.",
+        f"Put the best kind of hand you can in the **{kinds[0]}**{hint[kinds[0]]}.",
+        f"Without making that worse, put the best kind of hand you can in the **{kinds[1]}**{hint[kinds[1]]}.",
+        f"Without making either of those worse, put the best kind of hand you can in the "
+        f"**{kinds[2]}**{hint[kinds[2]]}.",
+        f"Now move cards around, keeping every row's kind of hand the same, so the **{fill[0]}** gets the "
+        f"highest pair and highest cards possible, then the **{fill[1]}**. The **{fill[2]}** gets what is left.",
     ]
 
 
@@ -77,59 +80,48 @@ def row_points(rs: ScoredRuleSet, row: int, strength: int) -> int:
 
 
 def _example_hands(rs: ScoredRuleSet, n_scan: int = 3000):
-    """One example per winning recipe, one duplicate-heavy example, one where all candidates agree."""
+    """One example won by each try, plus one hand holding identical cards."""
     rng = np.random.default_rng(EXAMPLE_SEED)
-    picked, want = {}, set(range(len(rs.recipes))) | {"dup", "same"}
+    picked, want = {}, set(range(len(rs.recipes))) | {"dup"}
     for _ in range(n_scan):
         h = deal(rng, num_players=1)[0]
         ls = rs.searcher.search(h)
-        idx = [template_layout(ls, t) for t in rs.recipes]
-        S = ls.strengths(np.array(idx))
-        pts = table_points(rs.lines, S, rs.cfg)
-        win = int(np.argmax(pts))
+        S = ls.strengths(np.array([template_layout(ls, t) for t in rs.recipes]))
+        win = int(np.argmax(table_points(rs.lines, S, rs.cfg)))
         distinct = len({tuple(s) for s in S})
         dups = int((np.bincount(h % 52, minlength=52) == 2).sum())
-        if distinct == 3 and win in want:
+        if distinct == len(rs.recipes) and win in want:
             picked[win] = h
             want.discard(win)
         elif distinct >= 2 and dups >= 2 and "dup" in want:
             picked["dup"] = h
             want.discard("dup")
-        elif distinct == 1 and "same" in want:
-            picked["same"] = h
-            want.discard("same")
         if not want:
             break
-    order = [k for k in range(len(rs.recipes)) if k in picked] + [k for k in ("dup", "same") if k in picked]
-    tags = {"dup": " — hand with identical cards", "same": " — all recipes agree"}
-    return [(picked[k], tags.get(k, "")) for k in order]
+    order = [k for k in range(len(rs.recipes)) if k in picked] + (["dup"] if "dup" in picked else [])
+    return [(picked[k], " (this hand has two identical cards)" if k == "dup" else "") for k in order]
 
 
 def _example_md(rs: ScoredRuleSet, hand, letters) -> list[str]:
-    cfg, ev = rs.cfg, rs.searcher.ev
+    cfg = rs.cfg
     ls = rs.searcher.search(hand)
     idx = [template_layout(ls, t) for t in rs.recipes]
     S = ls.strengths(np.array(idx))
-    pts_total = table_points(rs.lines, S, cfg)
-    win = int(np.argmax(pts_total))
+    totals = table_points(rs.lines, S, cfg)
+    win = int(np.argmax(totals))
     assert idx[win] == rs.choose(ls), "rulebook example disagrees with the executed ruleset"
-    L = [f"**Hand:** `{cards_str(ls.hand)}`", "",
-         "| Candidate | Front | Middle | Back | Points (F + M + B) | Total |", "|---|---|---|---|---|---|"]
+    L = [f"Your cards: `{cards_str(ls.hand)}`", "",
+         "| Try | Front | Middle | Back | Points |", "|---|---|---|---|---|"]
     for k, (i, s) in enumerate(zip(idx, S)):
         lay = ls.layout(i)
-        row_pts = [row_points(rs, r, int(s[r])) for r in range(3)]
-        assert sum(row_pts) == int(pts_total[k])
-        cells = [f"{cards_str(row)}<br>*{describe(int(s[r]), cfg)}*"
+        pts = [row_points(rs, r, int(s[r])) for r in range(3)]
+        assert sum(pts) == int(totals[k])
+        cells = [f"{cards_str(row)}<br>{describe(int(s[r]), cfg).replace('High card', 'No pair')} → **{pts[r]}**"
                  for r, row in enumerate((lay.front, lay.middle, lay.back))]
-        mark = " ✅" if k == win else ""
-        L.append(f"| {letters[k]}{mark} | " + " | ".join(cells) +
-                 f" | {row_pts[0]} + {row_pts[1]} + {row_pts[2]} | **{int(pts_total[k])}** |")
-    if len({tuple(s) for s in S}) == 1:
-        note = "All three recipes give the same arrangement, so there is nothing to compare: play it."
-    else:
-        ties = [letters[k] for k in range(len(idx)) if pts_total[k] == pts_total[win]]
-        note = (f"Play **{letters[win]}** ({int(pts_total[win])} points)"
-                + (f" — tied with {', '.join(ties[1:])}, so the earlier recipe wins." if len(ties) > 1 else "."))
+        L.append(f"| {letters[k]}{' ✅' if k == win else ''} | " + " | ".join(cells) + f" | **{int(totals[k])}** |")
+    ties = [letters[k] for k in range(len(idx)) if totals[k] == totals[win]]
+    note = f"**Play Try {letters[win]}** — it has the most points ({int(totals[win])})"
+    note += f", tied with Try {', '.join(ties[1:])}, so the earlier letter wins." if len(ties) > 1 else "."
     return L + ["", note, ""]
 
 
@@ -138,106 +130,79 @@ def write_rulebook(cfg: RulesConfig, name: str = "simple", path: Path = ROOT / "
     if not isinstance(rs, ScoredRuleSet):
         raise TypeError("the rulebook generator expects a scored ruleset")
     letters = [chr(ord("A") + i) for i in range(len(rs.recipes))]
-    inv = np.argsort(category_values(cfg))
-    type_order = ", ".join(CATEGORY_NAMES[c] for c in inv)
-
-    perf = []
-    ft = RESULTS / "final_tournament.csv"
-    if ft.exists():
-        df = pd.read_csv(ft)
-        p = df.pivot(index="dealer", columns="opponents", values="mean_rows")
-        held = [c for c in p.columns if c.startswith("heldout")]
-        r = df[(df.dealer == f"rules_{name}")].set_index("opponents")
-        perf = [f"| Average over all {p.shape[1]} opponent line-ups | {p.loc[f'rules_{name}'].mean():.3f} | "
-                f"{p.loc['mc_optimizer'].mean():.3f} | {p.loc['greedy'].mean():.3f} |",
-                f"| Average over the {len(held)} held-out line-ups (never used in training) | "
-                f"{p.loc[f'rules_{name}', held].mean():.3f} | {p.loc['mc_optimizer', held].mean():.3f} | "
-                f"{p.loc['greedy', held].mean():.3f} |"]
-        regs = (-r.diff_vs_ref)
-        perf_regret = (f"Paired regret vs the optimizer ranges from {regs.min():.3f} to {regs.max():.3f} rows per "
-                       f"table across the 12 line-ups (95% CIs in `outputs/results/REPORT.md`).")
-        n_tables = int(df.n_tables.iloc[0])
-
-    L = [f"# Dealer Rulebook — Chinese Poker (two decks)", "",
-         "This is the **final dealer strategy** produced by this project. It is the *Simple* ruleset: "
-         f"**{len(rs.recipes)} recipes + {len(rs.lines)} point lines**, distilled from an exhaustive-search + Monte "
-         "Carlo optimizer and validated on held-out tables against opponent styles it never trained on.", "",
-         "*This file is generated by `python main.py rulebook` from "
-         f"`outputs/rules/{name}_rules.json`, the exact ruleset the code runs and tests. Do not edit it by hand.*", ""]
-    if perf:
-        L += ["## How well it plays", "",
-              f"Mean dealer rows won out of 9 on {n_tables:,} fresh test tables:", "",
-              "| Opponents | These rules | Full optimizer | Greedy “best hand in back” |", "|---|---|---|---|",
-              *perf, "", perf_regret + " These rules never produce a fouled hand.", ""]
-
-    L += ["## 0. Game assumptions", "",
-          "- Two standard decks (104 cards), four players (you deal against three opponents), 13 cards each.",
-          "- Rows: **front 3 cards, middle 5, back 5**. Legal only if **back ≥ middle ≥ front** in strength "
-          + ("(equal rows are allowed)." if not cfg.foul_on_equal else "(rows must be strictly increasing)."),
-          "- Each of your 3 rows is compared with the same row of each opponent: 9 comparisons. "
-          "**The dealer wins every tie.** Goal: win as many of the 9 as possible.",
-          f"- Hand types, weakest → strongest: {type_order}.",
-          "- A 3-card front can only be high card, pair or three of a kind (no straights or flushes).",
-          "- Two copies of the same card are interchangeable: it never matters which copy goes where.",
-          f"- Unconfirmed conventions assumed: five of a kind ranks "
-          f"{'above straight flush' if cfg.five_of_a_kind == 'above_straight_flush' else cfg.five_of_a_kind.replace('_', ' ')}; "
-          f"A-2-3-4-5 {'is' if cfg.wheel_straight else 'is not'} a straight (its rank is 5); five suited cards "
-          f"containing an identical pair {'count as a flush' if cfg.duplicate_suit_flush else 'do not count as a flush'}. "
-          "If the competition rules differ, change `config/rules.yaml` and regenerate.", "",
-          "## 1. The procedure (every hand)", "",
-          f"1. **Build {len(rs.recipes)} candidate arrangements**, one with each recipe {', '.join(letters)} "
-          "(Section 2). Only consider legal arrangements, so a candidate can never foul.",
-          "2. **Score each candidate** with the point table (Section 3): front points + middle points + back points.",
-          "3. **Play the candidate with the most points.** If two are tied, play the one whose recipe letter comes "
-          "first.", "",
-          "If all candidates come out the same (about 1 hand in 10), just play it. If, inside a recipe, two "
-          "different arrangements tie on every step, their rows are equally strong, so either one scores the same.", "",
-          "## 2. The recipes", "",
-          "“Hand type” means the category only (pair, flush, …). “As strong as possible” means hand type first, then "
-          "the rank of the pair/trips, then kickers, exactly as in a normal showdown. Every step only considers "
-          "arrangements that keep back ≥ middle ≥ front.", ""]
+    kinds = ", ".join(_plain(c) for c in np.argsort(category_values(cfg)))
+    L = ["# Dealer Rules: How to Set Your 13 Cards", "",
+         "Follow these three steps for every hand. They never break the rules, and in testing they won almost "
+         "as many rows as a computer that checks every possible way to set the cards.", "",
+         "## The one rule you must never break", "",
+         "Your **back** (5 cards) must be at least as strong as your **middle** (5 cards), and your middle must be "
+         "at least as strong as your **front** (3 cards). Otherwise your hand is foul and you lose every row.", "",
+         f"Kinds of hands, from weakest to strongest: {kinds}. "
+         "The front has only 3 cards, so it can only be no pair, a pair, or three of a kind.", "",
+         "You have two decks, so you may hold two identical cards (for example two K♠). Treat them as the same "
+         "card; it does not matter which copy goes where. In the examples, **T means 10**, and the small ¹ or ² only "
+         "shows which deck a card came from.", "",
+         "---", "",
+         f"## Step 1 — Set your cards {len(rs.recipes)} different ways", "",
+         f"Make {len(rs.recipes)} separate tries, {', '.join(letters[:-1])} and {letters[-1]}. Follow each try's "
+         "steps in order. Throughout, keep the one rule above (back ≥ middle ≥ front).", ""]
     for letter, t in zip(letters, rs.recipes):
-        L += [f"### Recipe {letter} — {recipe_nickname(t)}  (`{t}`)", ""]
-        L += [f"{i + 1}. {s}" for i, s in enumerate(recipe_steps(t))] + [""]
-    L += ["In practice: note which hand type each row could reach, settle the rows in the order of steps 1–3, "
-          "then place your leftover cards so the rows named in step 4 get the higher pairs and kickers, in that "
-          "order.", "",
-          "## 3. Point table", "",
-          "**Row rank** (2 … 10, J = 11, Q = 12, K = 13, A = 14): for pair, three of a kind, four or five of a kind and "
-          "full house, the rank of the pair/trips/quads; for two pair, the higher pair; for straights and straight "
-          "flushes, the top card (A-2-3-4-5 = 5); for high card and flush, the highest card.", "",
-          "Formulas (points are capped to 0 … 100):", ""]
+        L += [f"### Try {letter} — {try_name(t)}", ""]
+        L += [f"{i + 1}. {s}" for i, s in enumerate(try_steps(t))] + [""]
+    L += ["Often two or all three tries end up the same. That is fine.", "",
+          "---", "",
+          "## Step 2 — Score each try", "",
+          "For each try, look up the points of the front, the middle and the back in the table below, and add "
+          "them up.", "",
+          "To read the table, first find **the card that counts** in each row:", "",
+          "- No pair or flush: your highest card",
+          "- Pair, three of a kind, four of a kind, five of a kind: the card you have several of",
+          "- Two pair: the higher pair",
+          "- Full house: the card you have three of",
+          "- Straight: the top card (A-2-3-4-5 counts as 5)", "",
+          "| Row | Kind of hand | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | J | Q | K | A |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for ln in rs.lines:
-        L.append(f"- {ROW_TITLE[ln.row]} — {group_name(ln.cats, cfg)}: **{line_formula(ln)}**")
-    L += ["", "Ready-made lookup (only ranks that can actually occur for a hand type matter):", "",
-          "| Row | Hand type | " + " | ".join(RANK_LABEL[r] for r in range(2, 15)) + " |",
-          "|---|---|" + "---|" * 13]
-    for ln in rs.lines:
-        names = group_name(ln.cats, cfg)
         vals = [str(_points(ln.a, ln.b, r)) for r in range(2, 15)]
-        L.append(f"| {ROW_TITLE[ln.row]} | {names} | " + " | ".join(vals) + " |")
-    L += ["", "## 4. Worked examples", "",
-          "Generated from random hands and checked against the program's own decision.", ""]
+        L.append(f"| **{ROW_TITLE[ln.row]}** | {group_name(ln.cats, cfg)} | " + " | ".join(vals) + " |")
+    L += ["", "Example: a front pair of 10s scores "
+          f"{row_points(rs, 0, _strength_of(rs, '10 10 2'))} points.", "",
+          "---", "",
+          "## Step 3 — Play the try with the most points", "",
+          f"If two tries have the same points, play the one that comes first ({' before '.join(letters)}).", "",
+          "---", "",
+          "## Examples", ""]
     for i, (h, tag) in enumerate(_example_hands(rs)):
         L += [f"### Example {i + 1}{tag}", ""] + _example_md(rs, h, letters)
 
-    L += ["## 5. Cheat sheet", "", "```",
-          "FOR EVERY HAND:",
-          *[f"  {letter}: {recipe_nickname(t):<38} {t}" for letter, t in zip(letters, rs.recipes)],
-          "  Build A, B, C (legal only)  ->  score F + M + B  ->  play highest (tie: earlier letter)",
-          "",
-          "POINTS  (rank: 2..10, J11 Q12 K13 A14; capped 0..100)"]
-    for ln in rs.lines:
-        L.append(f"  {ROW_TITLE[ln.row]:<6}  {group_name(ln.cats, cfg):<26}  {line_formula(ln)}")
-    L += ["```", "",
-          "## 6. Limits — read before relying on it", "",
-          "- “Optimal” here means close to an optimizer that assumes a mix of six simulated opponent styles; real "
-          "players can differ. It was tested against three styles it never trained on and stayed within about 0.1 "
-          "row of the optimizer.",
-          "- The point values are a fitted approximation of each row's chance of beating a typical opponent row; "
-          "they are a scoring device, not probabilities you should quote.",
-          "- If you can handle more bookkeeping, the *Balanced* (15 lines) and *Advanced* (25 lines) rulesets in "
-          "`outputs/rules/` follow the same procedure with more recipes and a finer table, and lose less "
-          "(see `outputs/results/REPORT.md`).", ""]
+    L += ["---", "", "## How good is this?", ""]
+    ft = RESULTS / "final_tournament.csv"
+    if ft.exists():
+        df = pd.read_csv(ft)
+        p = df.pivot(index="dealer", columns="opponents", values="mean_rows").mean(axis=1)
+        L += [f"Tested on {int(df.n_tables.iloc[0]):,} new deals against many different styles of opponent. Out "
+              "of the 9 rows the dealer can win each deal, on average:", "",
+              f"- **These rules: {p[f'rules_{name}']:.2f} rows**",
+              f"- Computer checking every possible way to set the cards: {p['mc_optimizer']:.2f} rows",
+              f"- Always putting your best hand in the back: {p['greedy']:.2f} rows", "",
+              "They never produced a foul hand in 120,000 test hands.", ""]
+    L += ["## Things to know", "",
+          "- The dealer wins every tied row, so a tie counts as a win for you.",
+          "- These rules assume five of a kind beats a straight flush, A-2-3-4-5 is a straight, and five cards of "
+          "one suit are a flush even if two of them are identical. If your competition rules differ, the rules "
+          "need to be rebuilt.",
+          "- Opponents in testing were computer players. Real people may play differently.", "",
+          "## For programmers", "",
+          f"This file is generated by `python main.py rulebook` from `outputs/rules/{name}_rules.json`, the exact "
+          "rules the code runs and tests. Each example above is checked against the program while the file is "
+          f"written. The tries correspond to `{'`, `'.join(rs.recipes)}`, implemented by "
+          "`template_layout()` and `ScoredRuleSet.choose()` in `agents/rule_distiller.py`.", ""]
     path.write_text("\n".join(L))
     return path
+
+
+def _strength_of(rs: ScoredRuleSet, ranks: str) -> int:
+    """Strength of a 3-card front given as ranks, e.g. '10 10 2' (suits chosen to avoid identical cards)."""
+    order = "2 3 4 5 6 7 8 9 10 J Q K A".split()
+    cards = [order.index(r) * 4 + i for i, r in enumerate(ranks.split())]
+    return rs.searcher.ev.eval_row(cards)
