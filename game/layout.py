@@ -1,70 +1,94 @@
-"""Canonical layout order is FRONT, MIDDLE, BACK throughout the new engine."""
+"""Layouts (front 3 / middle 5 / back 5) and the static 72,072-partition table.
+
+A 13-card hand is indexed by positions 0..12. All 3-card and 5-card position
+subsets are enumerated once (286 and 1287 of them); every layout is a triple of
+subset indices (front into COMB3, middle and back into COMB5). For any concrete
+hand, row strengths of all layouts are three NumPy gathers from 286 + 1287
+subset evaluations.
+"""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import combinations
+
 import numpy as np
-from .cards import validate_cards
-from .hand_ranking import rank, Rules
+
+from .cards import cards_str
+from .hand_ranking import Evaluator, describe
+from .rules_config import RulesConfig
+
+N_LAYOUTS = 72072  # C(13,3) * C(10,5)
+
+
+@dataclass(frozen=True)
+class PartitionTables:
+    comb3: np.ndarray      # (286, 3) positions
+    comb5: np.ndarray      # (1287, 5) positions
+    front: np.ndarray      # (72072,) index into comb3
+    middle: np.ndarray     # (72072,) index into comb5
+    back: np.ndarray       # (72072,) index into comb5
 
 
 @lru_cache(maxsize=1)
-def partitions():
-    masks, indices = [], []
-    all_indices = set(range(13))
-    for front in combinations(range(13), 3):
-        rest = sorted(all_indices - set(front))
-        for middle in combinations(rest, 5):
-            back = sorted(set(rest) - set(middle))
-            rows = (front, middle, back)
-            indices.append(tuple(front) + tuple(middle) + tuple(back))
-            masks.append([sum(1 << i for i in row) for row in rows])
-    result = np.array(masks, dtype=np.int16), np.array(indices, dtype=np.int8)
-    for a in result:
-        a.flags.writeable = False
-    return result
+def partition_tables() -> PartitionTables:
+    pos = range(13)
+    comb3 = np.array(list(combinations(pos, 3)), dtype=np.int8)
+    comb5 = np.array(list(combinations(pos, 5)), dtype=np.int8)
+    mask5 = {sum(1 << int(p) for p in c): i for i, c in enumerate(comb5)}
+    f_idx, m_idx, b_idx = [], [], []
+    full = (1 << 13) - 1
+    for fi, f in enumerate(comb3):
+        fmask = sum(1 << int(p) for p in f)
+        rest = [p for p in pos if not fmask >> p & 1]
+        for m in combinations(rest, 5):
+            mmask = sum(1 << p for p in m)
+            f_idx.append(fi)
+            m_idx.append(mask5[mmask])
+            b_idx.append(mask5[full ^ fmask ^ mmask])
+    return PartitionTables(comb3, comb5, np.array(f_idx, dtype=np.int32),
+                           np.array(m_idx, dtype=np.int32), np.array(b_idx, dtype=np.int32))
 
 
-@dataclass
-class Layouts:
-    hand: tuple
-    ids: np.ndarray
-    strengths: np.ndarray
-    rules: Rules
-
-    def layout(self, index):
-        positions = partitions()[1][int(self.ids[index])]
-        cards = [self.hand[i] for i in positions]
-        return (tuple(cards[:3]), tuple(cards[3:8]), tuple(cards[8:]))
-
-    def take(self, indices):
-        return Layouts(self.hand, self.ids[indices], self.strengths[indices], self.rules)
+def is_legal_strengths(front: int, middle: int, back: int, cfg: RulesConfig) -> bool:
+    if cfg.foul_on_equal:
+        return back > middle > front
+    return back >= middle >= front
 
 
-def enumerate_layouts(hand, rules=Rules()):
-    hand = tuple(sorted(validate_cards(hand, 13)))
-    table = np.full(8192, -1, dtype=np.int64)
-    for n in (3, 5):
-        for subset in combinations(range(13), n):
-            table[sum(1 << i for i in subset)] = rank([hand[i] for i in subset], rules)
-    strengths = table[partitions()[0]]
-    f, m, b = strengths.T
-    legal = ((f >= 0) & (m >= 0) & (b >= 0) &
-             ((b >= m) & (m >= f) if rules.equal_rows_legal else (b > m) & (m > f)))
-    ids = np.flatnonzero(legal)
-    if not len(ids):
-        raise ValueError('No legal layout under configured rules')
-    return Layouts(hand, ids, strengths[ids], rules)
+@dataclass(frozen=True)
+class Layout:
+    front: tuple[int, ...]
+    middle: tuple[int, ...]
+    back: tuple[int, ...]
 
+    def __post_init__(self):
+        if (len(self.front), len(self.middle), len(self.back)) != (3, 5, 5):
+            raise ValueError("layout must be 3/5/5 cards")
+        allc = self.front + self.middle + self.back
+        if len(set(allc)) != 13:
+            raise ValueError("a physical card appears twice in the layout")
 
-def valid(hand, rows, rules=Rules()):
-    try:
-        validate_cards(hand, 13)
-        if len(rows) != 3 or tuple(map(len, rows)) != (3, 5, 5):
-            return False
-        flat = validate_cards([c for row in rows for c in row], 13)
-        if set(flat) != set(hand):
-            return False
-        f, m, b = (rank(row, rules) for row in rows)
-        return min(f, m, b) >= 0 and (b >= m >= f if rules.equal_rows_legal else b > m > f)
-    except (ValueError, TypeError):
-        return False
+    @classmethod
+    def from_rows(cls, front, middle, back) -> "Layout":
+        return cls(tuple(sorted(int(c) for c in front)), tuple(sorted(int(c) for c in middle)),
+                   tuple(sorted(int(c) for c in back)))
+
+    def cards(self) -> tuple[int, ...]:
+        return self.front + self.middle + self.back
+
+    def strengths(self, ev: Evaluator) -> tuple[int, int, int]:
+        return (int(ev.eval3(np.array(self.front))), int(ev.eval5(np.array(self.middle))),
+                int(ev.eval5(np.array(self.back))))
+
+    def is_legal(self, ev: Evaluator) -> bool:
+        return is_legal_strengths(*self.strengths(ev), ev.cfg)
+
+    def pretty(self, ev: Evaluator | None = None) -> str:
+        lines = []
+        for name, row in (("Front ", self.front), ("Middle", self.middle), ("Back  ", self.back)):
+            s = f"{name}: {cards_str(row)}"
+            if ev is not None:
+                s += f"   [{describe(ev.eval_row(row), ev.cfg)}]"
+            lines.append(s)
+        return "\n".join(lines)

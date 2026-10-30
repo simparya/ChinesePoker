@@ -1,6 +1,7 @@
+.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
-.venv/
-outputs/human_games/
-.streamlit/secrets.toml
+.hypothesis/
+outputs/models/pools/
+outputs/datasets/*.npz

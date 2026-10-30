@@ -1,7 +1,44 @@
-# Unconfirmed competition conventions. Every experiment records these values.
-five_of_a_kind: forbidden # forbidden | highest (above straight flush)
-duplicate_faces: allow   # allow | forbid_within_row
-# Same rank/suit from different decks remain different physical cards in BOTH modes.
-equal_rows_legal: true
-# Cross-size equal categories compare padded kickers; suits never break ties.
-# Front only recognizes high card/pair/trips. Dealer wins all comparison ties.
+# Competition rule configuration.
+#
+# CONFIRMED by the competition brief:
+#   - two standard 52-card decks (104 physical cards), 4 players, 13 cards each
+#   - rows: front 3 / middle 5 / back 5, compared row-by-row vs each opponent
+#   - dealer wins all tied row comparisons; objective = dealer rows won (out of 9)
+#   - no royalties / scoop bonuses
+#
+# UNCONFIRMED conventions -- every experiment output records the values used here
+# together with a short hash so results are never mixed across rule variants.
+
+num_decks: 2
+
+# Ranking of five-of-a-kind (only possible because of the second deck).
+#   above_straight_flush : FIVE_OF_A_KIND is the highest category (common two-deck convention)
+#   below_straight_flush : ranks between four-of-a-kind and straight flush
+#   as_quads             : not a separate category; ranked as four-of-a-kind (kicker = same rank)
+five_of_a_kind: above_straight_flush
+
+# Whether A-2-3-4-5 counts as the lowest straight.
+wheel_straight: true
+
+# Two identical cards (e.g. both copies of the A of spades) inside a single-suit row.
+#   true  : five cards of one suit form a flush even if two of them are identical copies
+#           (the row is also a pair, but flush is the higher category)
+#   false : a flush requires five distinct ranks; such a row is ranked by its pairs instead
+duplicate_suit_flush: true
+
+# Fouling: standard rule is back >= middle >= front.
+#   false : rows of exactly equal strength are legal (standard)
+#   true  : rows must be strictly increasing (back > middle > front)
+foul_on_equal: false
+
+# Who wins a row comparison of exactly equal strength. Confirmed: dealer.
+tie_winner: dealer
+
+# What happens to a fouled hand (only humans can foul -- every AI policy returns legal layouts).
+#   loses_all_rows : a fouled hand loses all three rows vs every non-fouled hand; two fouled
+#                    hands tie every row (so the dealer takes them under the tie rule).
+fouled_hand: loses_all_rows
+
+# Information model. When false, the dealer only ever sees opponents' final layouts
+# (13 cards are visible at showdown anyway), never their hands before arrangement.
+reveal_opponent_hands_after_round: true

@@ -1,3 +1,0 @@
-regime,rounds,fixed_mean,adaptive_mean,mean_paired_gain
-shift,16,5.875,6.0,0.125
-stationary,16,6.0,6.0625,0.0625

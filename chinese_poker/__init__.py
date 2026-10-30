@@ -1,1 +1,0 @@
-"""Reproducible Chinese Poker baseline."""
