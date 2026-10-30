@@ -1,0 +1,27 @@
+{
+  "two_rows": {
+    "A": ["6c Jc Jh", "9h 3h 5h 8h Kh", "2s 9s Ks Js Qs"],
+    "B": ["2s 3h 5h", "9h 9s 6c 8h Qs", "Ks Jc Jh Js Kh"],
+    "categories_A": [1, 5, 5], "categories_B": [0, 1, 6]
+  },
+  "middle_trips": {
+    "A": ["2h 4d 6s", "7h 7c 7d Kh Ah", "8h 9d Tc Js Qd"],
+    "B": ["4d 6s Js", "7c 7d 9d Tc Qd", "2h 7h 8h Kh Ah"],
+    "categories_A": [0, 3, 4], "categories_B": [0, 1, 5]
+  },
+  "front_pair": {
+    "A": ["5d Tc Kc", "8s 9c Td Js Qc", "3h 5h 8h Jh Ah"],
+    "B": ["5d 8h 8s", "3h 5h 9c Tc Td", "Js Jh Qc Kc Ah"],
+    "categories_A": [0, 4, 5], "categories_B": [1, 1, 1]
+  },
+  "back_kicker": {
+    "A": ["Ac Ad 3c", "8c 8d 8h 4d Ks", "Qc Qd Qh Qs Kd"],
+    "B": ["Ad Kd 3c", "8c 8d 8h 4d Ks", "Qc Qd Qh Qs Ac"],
+    "categories_A": [1, 3, 7], "categories_B": [0, 3, 7]
+  },
+  "unchanged_back": {
+    "A": ["8c 8d 3c", "Ac Ad Kc Kd 4h", "Qc Qd Qh 9c 9d"],
+    "B": ["Ac Ad 3c", "8c 8d Kc Kd 4h", "Qc Qd Qh 9c 9d"],
+    "categories_A": [1, 2, 6], "categories_B": [1, 2, 6]
+  }
+}
