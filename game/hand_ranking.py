@@ -106,7 +106,8 @@ def describe(strength: int, cfg: RulesConfig) -> str:
     r1 = ((strength >> 16) & 15) - 1
     name = CATEGORY_NAMES[cat]
     if cat in (PAIR, TRIPS, QUADS, FIVE_KIND, FULL_HOUSE, TWO_PAIR):
-        return f"{name} ({RANK_NAMES[r1]}s)"
+        plural = RANK_NAMES[r1] + ("es" if RANK_NAMES[r1] == "Six" else "s")
+        return f"{name} ({plural})"
     if cat in (STRAIGHT, STRAIGHT_FLUSH, FLUSH, HIGH_CARD):
         return f"{name}, {RANK_NAMES[r1]} high"
     return name

@@ -1,0 +1,20 @@
+{
+  "simple": {
+    "learner": "scored_mini",
+    "train_regret": 0.11247840047130987,
+    "val_regret": 0.10737765250350959,
+    "summary": "Learned with the **scored mini** learner from 12000 optimizer-labelled hands; validation regret 0.107 rows/hand vs the Monte Carlo optimizer (in-sample Q estimates; held-out tournament results are in outputs/results/REPORT.md)."
+  },
+  "balanced": {
+    "learner": "scored_compact",
+    "train_regret": 0.06508053028088398,
+    "val_regret": 0.06647339674660992,
+    "summary": "Learned with the **scored compact** learner from 12000 optimizer-labelled hands; validation regret 0.066 rows/hand vs the Monte Carlo optimizer (in-sample Q estimates; held-out tournament results are in outputs/results/REPORT.md)."
+  },
+  "advanced": {
+    "learner": "scored_full",
+    "train_regret": 0.024733257039369485,
+    "val_regret": 0.024291697900558545,
+    "summary": "Learned with the **scored full** learner from 12000 optimizer-labelled hands; validation regret 0.024 rows/hand vs the Monte Carlo optimizer (in-sample Q estimates; held-out tournament results are in outputs/results/REPORT.md)."
+  }
+}

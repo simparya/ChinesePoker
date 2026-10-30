@@ -1,0 +1,22 @@
+{
+  "rules": {
+    "num_decks": 2,
+    "five_of_a_kind": "above_straight_flush",
+    "wheel_straight": true,
+    "duplicate_suit_flush": true,
+    "foul_on_equal": false,
+    "tie_winner": "dealer",
+    "fouled_hand": "loses_all_rows",
+    "reveal_opponent_hands_after_round": true
+  },
+  "rules_hash": "311f116f",
+  "n_tables": 4000,
+  "seed": 1,
+  "mc_budget": 8000,
+  "heldout_configs": [
+    "heldout_noisy",
+    "heldout_pairfront",
+    "heldout_mcshift",
+    "heldout_mix"
+  ]
+}

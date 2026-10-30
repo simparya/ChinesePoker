@@ -1,0 +1,18 @@
+{
+  "split": "train",
+  "n_hands": 12000,
+  "seed": 5001,
+  "budget": 20000,
+  "opponent_model": "uniform over random,greedy,balanced,front,middle,mc_opp",
+  "rules": {
+    "num_decks": 2,
+    "five_of_a_kind": "above_straight_flush",
+    "wheel_straight": true,
+    "duplicate_suit_flush": true,
+    "foul_on_equal": false,
+    "tie_winner": "dealer",
+    "fouled_hand": "loses_all_rows",
+    "reveal_opponent_hands_after_round": true
+  },
+  "seconds": 38.6
+}

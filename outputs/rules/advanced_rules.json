@@ -1,0 +1,187 @@
+{
+  "kind": "scored",
+  "name": "advanced",
+  "recipes": [
+    "McBcFc|FMB",
+    "FcBcMc|FBM",
+    "BcFcMc|FMB",
+    "FcMcBc|FMB",
+    "BcFcMc|BFM",
+    "BcMcFc|FMB"
+  ],
+  "lines": [
+    [
+      0,
+      [
+        0
+      ],
+      -38,
+      7
+    ],
+    [
+      0,
+      [
+        1
+      ],
+      61,
+      3
+    ],
+    [
+      0,
+      [
+        3
+      ],
+      100,
+      0
+    ],
+    [
+      1,
+      [
+        0
+      ],
+      -35,
+      3
+    ],
+    [
+      1,
+      [
+        1
+      ],
+      6,
+      2
+    ],
+    [
+      1,
+      [
+        2
+      ],
+      27,
+      3
+    ],
+    [
+      1,
+      [
+        3
+      ],
+      70,
+      1
+    ],
+    [
+      1,
+      [
+        4
+      ],
+      75,
+      1
+    ],
+    [
+      1,
+      [
+        5
+      ],
+      78,
+      1
+    ],
+    [
+      1,
+      [
+        6
+      ],
+      98,
+      0
+    ],
+    [
+      1,
+      [
+        7,
+        8,
+        9
+      ],
+      100,
+      0
+    ],
+    [
+      2,
+      [
+        0,
+        1
+      ],
+      -2,
+      1
+    ],
+    [
+      2,
+      [
+        2
+      ],
+      10,
+      1
+    ],
+    [
+      2,
+      [
+        3
+      ],
+      24,
+      1
+    ],
+    [
+      2,
+      [
+        4
+      ],
+      29,
+      1
+    ],
+    [
+      2,
+      [
+        5
+      ],
+      13,
+      3
+    ],
+    [
+      2,
+      [
+        6
+      ],
+      63,
+      2
+    ],
+    [
+      2,
+      [
+        7
+      ],
+      97,
+      0
+    ],
+    [
+      2,
+      [
+        8,
+        9
+      ],
+      100,
+      0
+    ]
+  ],
+  "rules_hash": "311f116f",
+  "rules_config": {
+    "num_decks": 2,
+    "five_of_a_kind": "above_straight_flush",
+    "wheel_straight": true,
+    "duplicate_suit_flush": true,
+    "foul_on_equal": false,
+    "tie_winner": "dealer",
+    "fouled_hand": "loses_all_rows",
+    "reveal_opponent_hands_after_round": true
+  },
+  "meta": {
+    "learner": "scored_full",
+    "train_regret": 0.024733257039369485,
+    "val_regret": 0.024291697900558545,
+    "summary": "Learned with the **scored full** learner from 12000 optimizer-labelled hands; validation regret 0.024 rows/hand vs the Monte Carlo optimizer (in-sample Q estimates; held-out tournament results are in outputs/results/REPORT.md)."
+  }
+}

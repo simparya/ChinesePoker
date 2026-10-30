@@ -1,0 +1,4 @@
+exhaustive search + foul filter: 0.27 ms/hand
+MC optimizer budget   2000: 3.7 ms/decision
+MC optimizer budget   8000: 9.9 ms/decision
+MC optimizer budget  20000: 23.5 ms/decision

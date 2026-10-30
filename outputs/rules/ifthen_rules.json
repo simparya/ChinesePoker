@@ -1,0 +1,123 @@
+{
+  "name": "ifthen",
+  "default": "McBcFc|FMB",
+  "rules_hash": "311f116f",
+  "rules_config": {
+    "num_decks": 2,
+    "five_of_a_kind": "above_straight_flush",
+    "wheel_straight": true,
+    "duplicate_suit_flush": true,
+    "foul_on_equal": false,
+    "tie_winner": "dealer",
+    "fouled_hand": "loses_all_rows",
+    "reveal_opponent_hands_after_round": true
+  },
+  "meta": {
+    "learner": "decision_list",
+    "train_regret": 0.17894268226995072,
+    "val_regret": 0.1868706609689575,
+    "summary": "Pure IF-THEN decision list (no point table), kept as a comparison point."
+  },
+  "rules": [
+    {
+      "if": [
+        [
+          "mid_after",
+          ">=",
+          2
+        ],
+        [
+          "flush_suits",
+          "<=",
+          1
+        ]
+      ],
+      "then": "BcFcMc|FBM"
+    },
+    {
+      "if": [
+        [
+          "max_suit",
+          "<=",
+          4
+        ],
+        [
+          "straight",
+          "<=",
+          0
+        ]
+      ],
+      "then": "BcFcMc|FMB"
+    },
+    {
+      "if": [
+        [
+          "pairs",
+          ">=",
+          4
+        ],
+        [
+          "mid_after",
+          "<=",
+          2
+        ]
+      ],
+      "then": "FcMcBc|FMB"
+    },
+    {
+      "if": [
+        [
+          "mid_after",
+          ">=",
+          3
+        ],
+        [
+          "trips",
+          ">=",
+          1
+        ]
+      ],
+      "then": "FcMcBc|FBM"
+    },
+    {
+      "if": [
+        [
+          "trips",
+          "==",
+          1
+        ]
+      ],
+      "then": "McFcBc|FBM"
+    },
+    {
+      "if": [
+        [
+          "trips",
+          ">=",
+          1
+        ]
+      ],
+      "then": "McBcFc|FBM"
+    },
+    {
+      "if": [
+        [
+          "mid_after",
+          ">=",
+          2
+        ]
+      ],
+      "then": "BcMcFc|FMB"
+    },
+    {
+      "if": [
+        [
+          "second_pair",
+          ">=",
+          10
+        ]
+      ],
+      "then": "FcMcBc|FMB"
+    }
+  ]
+}
