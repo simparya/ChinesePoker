@@ -168,6 +168,16 @@ claim. The included pilot is small and cannot establish broad superiority,
 optimality, or reliable adaptation. See the actual held-out report before judging
 how close the distilled policies perform.
 
+## Which combinations appeared in dealer wins?
+
+Run `python -m evaluation.winning_patterns` to extract rounds with at least 5/9
+row wins. See [the winning-pattern analysis](outputs/results/dealer_winning_analysis.md),
+`dealer_winning_rounds.csv`, `dealer_combination_summary.csv` and
+`dealer_win_summary.csv` in `outputs/results/`. Results separate policies and
+include both winning frequency and all uses, including losses. Repeated layouts
+across populations are not independent dealer hands; the most frequent winning
+pattern is not a proven winning rule.
+
 ## Tests and legacy interface
 
 Tests cover exact enumeration with no duplicates/omissions, physical composition,
