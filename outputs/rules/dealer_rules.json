@@ -1,0 +1,117 @@
+{
+  "kind": "flowchart",
+  "name": "dealer",
+  "methods": [
+    "McBcFc|FMB",
+    "FcBcMc|FBM",
+    "BcFcMc|FMB",
+    "FcMcBc|FMB"
+  ],
+  "nodes": [
+    {
+      "feature": "m0:weak:card",
+      "value": 13,
+      "yes": 12,
+      "no": 1
+    },
+    {
+      "feature": "m0:weak:kind",
+      "value": 1,
+      "yes": 11,
+      "no": 2
+    },
+    {
+      "feature": "m1:middle:kind",
+      "value": 3,
+      "yes": 10,
+      "no": 3
+    },
+    {
+      "feature": "m0:middle:kind",
+      "value": 3,
+      "yes": 7,
+      "no": 4
+    },
+    {
+      "feature": "m1:strong:kind",
+      "value": 4,
+      "yes": 6,
+      "no": 5
+    },
+    {
+      "play": 3
+    },
+    {
+      "play": 1
+    },
+    {
+      "feature": "m3:middle:kind",
+      "value": 2,
+      "yes": 9,
+      "no": 8
+    },
+    {
+      "play": 0
+    },
+    {
+      "play": 3
+    },
+    {
+      "play": 1
+    },
+    {
+      "play": 0
+    },
+    {
+      "feature": "m0:strong:kind",
+      "value": 4,
+      "yes": 18,
+      "no": 13
+    },
+    {
+      "feature": "m2:strong:kind",
+      "value": 6,
+      "yes": 15,
+      "no": 14
+    },
+    {
+      "play": 3
+    },
+    {
+      "feature": "m1:strong:kind",
+      "value": 4,
+      "yes": 17,
+      "no": 16
+    },
+    {
+      "play": 2
+    },
+    {
+      "play": 0
+    },
+    {
+      "play": 0
+    }
+  ],
+  "rules_hash": "311f116f",
+  "rules_config": {
+    "num_decks": 2,
+    "five_of_a_kind": "above_straight_flush",
+    "wheel_straight": true,
+    "duplicate_suit_flush": true,
+    "foul_on_equal": false,
+    "tie_winner": "dealer",
+    "fouled_hand": "loses_all_rows",
+    "reveal_opponent_hands_after_round": true
+  },
+  "meta": {
+    "learner": "cost-sensitive decision tree on method outcomes",
+    "methods_selected_from": 42,
+    "train_hands": 12000,
+    "val_hands": 4000,
+    "questions": 9,
+    "train_regret": 0.10703946644285664,
+    "val_regret": 0.10479180384855347,
+    "oracle_val_regret": 0.020876980108222854
+  }
+}

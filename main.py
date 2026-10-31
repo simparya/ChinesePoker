@@ -8,7 +8,8 @@
     python main.py train-rules
     python main.py evaluate --tables 4000         # held-out validation of the rulesets
     python main.py report
-    python main.py rulebook                       # writes DEALER_RULES.md (final dealer rules)
+    python main.py dealer-rules --tables 4000     # learn + test the no-numbers dealer flowchart, write DEALER_RULES.md
+    python main.py rulebook                       # rewrite DEALER_RULES.md only
 """
 from __future__ import annotations
 
@@ -108,6 +109,15 @@ def cmd_evaluate(cfg, args):
     final_validation(cfg, _factory(cfg, args), n_tables=args.tables, seed=args.seed)
 
 
+def cmd_dealer_rules(cfg, args):
+    from evaluation.reports import dealer_validation
+    from evaluation.rulebook import write_rulebook
+    from training.train_flowchart import train_flowchart
+    train_flowchart(cfg)
+    dealer_validation(cfg, _factory(cfg, args), n_tables=args.tables)
+    print("wrote", write_rulebook(cfg))
+
+
 def cmd_rulebook(cfg, args):
     from evaluation.rulebook import write_rulebook
     print("wrote", write_rulebook(cfg))
@@ -121,7 +131,7 @@ def cmd_report(cfg, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["benchmark", "pools", "tournament", "exp-b", "exp-c", "exp-d", "pruning",
-                                    "gen-data", "train-rules", "evaluate", "report", "rulebook"])
+                                    "gen-data", "train-rules", "evaluate", "report", "rulebook", "dealer-rules"])
     ap.add_argument("--rules-config", default=None, help="path to rules.yaml")
     ap.add_argument("--pool-size", type=int, default=60_000)
     ap.add_argument("--tables", type=int, default=2000)
@@ -137,7 +147,7 @@ def main():
     print(f"rules hash {cfg.short_hash()}: {cfg.to_dict()}")
     {"benchmark": cmd_benchmark, "pools": cmd_pools, "tournament": cmd_tournament, "gen-data": cmd_gen_data,
      "train-rules": cmd_train_rules, "evaluate": cmd_evaluate, "report": cmd_report,
-     "rulebook": cmd_rulebook}.get(args.cmd, cmd_exp)(cfg, args)
+     "rulebook": cmd_rulebook, "dealer-rules": cmd_dealer_rules}.get(args.cmd, cmd_exp)(cfg, args)
 
 
 if __name__ == "__main__":

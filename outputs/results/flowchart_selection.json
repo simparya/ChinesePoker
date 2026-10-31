@@ -1,0 +1,10 @@
+{
+  "learner": "cost-sensitive decision tree on method outcomes",
+  "methods_selected_from": 42,
+  "train_hands": 12000,
+  "val_hands": 4000,
+  "questions": 9,
+  "train_regret": 0.10703946644285664,
+  "val_regret": 0.10479180384855347,
+  "oracle_val_regret": 0.020876980108222854
+}

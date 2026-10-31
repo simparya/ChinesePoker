@@ -306,3 +306,54 @@ def write_report(cfg: RulesConfig) -> Path:
     path = RESULTS / "REPORT.md"
     path.write_text("\n".join(L))
     return path
+
+
+# Fresh tables for the final check of the dealer flowchart. Seed 8001 was used once to compare an
+# earlier 3-method draft; the final flowchart was then chosen on validation data and is reported on 8002.
+DEALER_SEED = 8002
+
+
+def dealer_validation(cfg, factory, n_tables=4000, seed=DEALER_SEED, budget=8000):
+    """Held-out check of the no-numbers flowchart against the optimizer and the other rule styles."""
+    from .tournament import deal_tables
+    rs = load_ruleset(cfg, "dealer")
+    rng = np.random.default_rng(LEGALITY_SEED)
+    hands = np.concatenate([np.stack([deal(rng, num_players=1)[0] for _ in range(100_000)]),
+                            _dup_heavy(20_000, LEGALITY_SEED + 1)])
+    _, times, illegal = arrange_many(cfg, rs, hands, LEGALITY_SEED, 0)
+    if illegal:
+        raise RuntimeError(f"dealer flowchart produced {illegal} illegal layouts")
+    leg = pd.DataFrame([{"ruleset": "dealer", "hands": len(hands), "illegal": illegal,
+                         "ms_per_decision": 1000 * float(np.mean(times))}])
+    _save(leg, "dealer_legality", cfg, {"seed": LEGALITY_SEED})
+    print(f"  legality: {illegal} illegal / {len(hands)}")
+    dealers = {n: factory.policy(n) for n in ("random", "greedy", "balanced")}
+    dealers["mc_optimizer"] = warm(MonteCarloOptimizer(cfg, factory, budget=budget))
+    for name in ("dealer", "ifthen", "simple", "advanced"):
+        dealers[f"rules_{name}"] = load_ruleset(cfg, name)
+    tables = deal_tables(n_tables, seed, cfg)
+    res = run_tournament(cfg, dealers, OPPONENT_CONFIGS, factory, n_tables, seed, tables=tables)
+    df = res.summary(reference="mc_optimizer")
+    _save(df, "dealer_tournament", cfg, {"n_tables": n_tables, "seed": seed, "mc_budget": budget,
+                                         "heldout_configs": list(HELDOUT_CONFIGS)})
+    # how often each part of the flowchart is used, and how it does there
+    s = ExhaustiveSearcher(cfg)
+    leaves = []
+    for h in tables[:, 0]:
+        ls = s.search(h)
+        from agents.rule_distiller import flow_features, hand_facts, template_layout
+        idx = [template_layout(ls, t) for t in rs.methods]
+        f = dict(zip(rs.feature_names, flow_features(ls.strengths(np.array(idx)), hand_facts(ls.hand))))
+        leaves.append(rs.leaf_for(f))
+    leaves = np.array(leaves)
+    recs = []
+    for leaf in np.unique(leaves):
+        m = leaves == leaf
+        dr = np.mean([res.rows_won[("rules_dealer", o)][m].mean() for o in OPPONENT_CONFIGS])
+        mr = np.mean([res.rows_won[("mc_optimizer", o)][m].mean() for o in OPPONENT_CONFIGS])
+        recs.append({"leaf": int(leaf), "share": float(m.mean()), "dealer_rows": dr, "optimizer_rows": mr,
+                     "gap": mr - dr})
+    _save(pd.DataFrame(recs), "dealer_leaf_breakdown", cfg, {"seed": seed})
+    print(df[["dealer", "opponents", "mean_rows", "ci_lo", "ci_hi", "diff_vs_ref", "diff_lo", "diff_hi"]]
+          .to_string(index=False))
+    return df

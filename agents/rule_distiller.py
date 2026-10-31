@@ -390,7 +390,97 @@ def ruleset_from_json(d: dict, cfg: RulesConfig):
     if d.get("rules_hash") and d["rules_hash"] != cfg.short_hash():
         raise ValueError(f"ruleset was trained under rules hash {d['rules_hash']}, "
                          f"current config is {cfg.short_hash()}")
+    if d.get("kind") == "flowchart":
+        return FlowchartRuleSet(d["name"], d["methods"], d["nodes"], cfg, d.get("meta", {}))
     if d.get("kind") == "scored":
         return ScoredRuleSet(d["name"], d["recipes"], [PointLine(r, tuple(c), a, b) for r, c, a, b in d["lines"]],
                              cfg, d.get("meta", {}))
     return RuleSet.from_json(d, cfg)
+
+
+# ----------------------------------------------------------------------------- flowchart (no-numbers) rules
+# A FlowchartRuleSet sets the cards a few fixed ways ("methods"), then answers yes/no questions
+# about what those setups look like (kind of hand in each leg, card ranks, simple hand facts) to
+# pick which setup to play. No points or arithmetic are involved.
+FLOW_LEGS = (("weak", 0), ("middle", 1), ("strong", 2))
+
+
+def hand_facts(hand) -> dict[str, int]:
+    """Facts a dealer can see from the 13 cards alone. Ranks are 2..14 (A = 14), 0 = none."""
+    h = np.asarray(hand)
+    ranks = (h % 52) // 4
+    rc = np.bincount(ranks, minlength=13)
+    sc = np.bincount(h % 4, minlength=4)
+    paired = np.flatnonzero(rc >= 2)[::-1]
+    present = np.concatenate([[rc[12] > 0], rc > 0])
+    run, straight = 0, 0
+    for p in present:
+        run = run + 1 if p else 0
+        straight |= run >= 5
+    return {"pairs": int((rc == 2).sum()), "trips": int((rc == 3).sum()), "quads_plus": int((rc >= 4).sum()),
+            "top_pair": int(paired[0]) + 2 if len(paired) else 0, "aces": int(rc[12]),
+            "flush_suits": int((sc >= 5).sum()), "straight": int(straight)}
+
+
+HAND_FACTS = ("pairs", "trips", "quads_plus", "top_pair", "aces", "flush_suits", "straight")
+
+
+def flow_feature_names(n_methods: int) -> list[str]:
+    names = [f"m{k}:{leg}:kind" for k in range(n_methods) for leg, _ in FLOW_LEGS]
+    names += [f"m{k}:weak:card" for k in range(n_methods)]
+    return names + list(HAND_FACTS)
+
+
+def flow_features(strengths: np.ndarray, facts: dict) -> list[int]:
+    """strengths: (n_methods, 3) row strengths of each method's layout (front, middle, back)."""
+    s = np.asarray(strengths)
+    out = [int(s[k, r] >> CAT_SHIFT) for k in range(len(s)) for _, r in FLOW_LEGS]
+    out += [int(primary_rank(s[k, 0])) for k in range(len(s))]
+    return out + [facts[f] for f in HAND_FACTS]
+
+
+@dataclass
+class FlowchartRuleSet:
+    """nodes[i] is {"feature", "value", "yes", "no"} (question: feature >= value?) or {"play": k}."""
+    name: str
+    methods: list[str]
+    nodes: list[dict]
+    cfg: RulesConfig
+    meta: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.searcher = ExhaustiveSearcher(self.cfg)
+        self.feature_names = flow_feature_names(len(self.methods))
+
+    @property
+    def n_questions(self) -> int:
+        return sum("play" not in n for n in self.nodes)
+
+    @property
+    def n_rules(self) -> int:
+        return self.n_questions + sum("play" in n for n in self.nodes)
+
+    def leaf_for(self, feats: dict) -> int:
+        i = 0
+        while "play" not in self.nodes[i]:
+            n = self.nodes[i]
+            i = n["yes"] if feats[n["feature"]] >= n["value"] else n["no"]
+        return i
+
+    def choose(self, ls: LayoutSet, rng=None) -> int:
+        idx = [template_layout(ls, t) for t in self.methods]
+        feats = dict(zip(self.feature_names, flow_features(ls.strengths(np.array(idx)), hand_facts(ls.hand))))
+        return idx[self.nodes[self.leaf_for(feats)]["play"]]
+
+    def arrange(self, hand) -> int:
+        return self.choose(self.searcher.search(hand))
+
+    def to_json(self) -> dict:
+        return {"kind": "flowchart", "name": self.name, "methods": self.methods, "nodes": self.nodes,
+                "rules_hash": self.cfg.short_hash(), "rules_config": self.cfg.to_dict(), "meta": self.meta}
+
+    def save(self, directory: Path = RULES_DIR) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        jp = directory / f"{self.name}_rules.json"
+        jp.write_text(json.dumps(self.to_json(), indent=2))
+        return jp
