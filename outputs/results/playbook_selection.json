@@ -1,0 +1,17 @@
+{
+  "n_recipes": 4,
+  "max_plans": 2,
+  "min_hands": 60,
+  "situations": 90,
+  "recipes": [
+    "McBcFc|FMB",
+    "FcBcMc|FBM",
+    "BcFcMc|FMB",
+    "FcMcBc|FMB"
+  ],
+  "default": "McBcFc|FMB",
+  "train_regret": 0.1467311910473164,
+  "val_regret": 0.15332341462034735,
+  "train_hands": 40000,
+  "val_hands": 10000
+}

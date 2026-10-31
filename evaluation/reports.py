@@ -357,3 +357,49 @@ def dealer_validation(cfg, factory, n_tables=4000, seed=DEALER_SEED, budget=8000
     print(df[["dealer", "opponents", "mean_rows", "ci_lo", "ci_hi", "diff_vs_ref", "diff_lo", "diff_hi"]]
           .to_string(index=False))
     return df
+
+
+HANDBOOK_SEED = 8003   # fresh tables for the combination handbook (never used before)
+
+
+def handbook_validation(cfg, factory, n_tables=4000, seed=HANDBOOK_SEED, budget=8000):
+    """Held-out check of the combination handbook (outputs/rules/playbook_rules.json)."""
+    from agents.playbook import load_playbook
+    from .tournament import deal_tables
+    pb = load_playbook(cfg)
+    rng = np.random.default_rng(LEGALITY_SEED)
+    hands = np.concatenate([np.stack([deal(rng, num_players=1)[0] for _ in range(100_000)]),
+                            _dup_heavy(20_000, LEGALITY_SEED + 1)])
+    _, times, illegal = arrange_many(cfg, pb, hands, LEGALITY_SEED, 0)
+    if illegal:
+        raise RuntimeError(f"handbook produced {illegal} illegal layouts")
+    _save(pd.DataFrame([{"ruleset": "handbook", "hands": len(hands), "illegal": illegal,
+                         "ms_per_decision": 1000 * float(np.mean(times))}]), "handbook_legality", cfg,
+          {"seed": LEGALITY_SEED})
+    print(f"  legality: {illegal} illegal / {len(hands)}")
+    dealers = {n: factory.policy(n) for n in ("random", "greedy", "balanced")}
+    dealers["mc_optimizer"] = warm(MonteCarloOptimizer(cfg, factory, budget=budget))
+    dealers["rules_handbook"] = pb
+    for name in ("dealer", "simple"):
+        dealers[f"rules_{name}"] = load_ruleset(cfg, name)
+    tables = deal_tables(n_tables, seed, cfg)
+    res = run_tournament(cfg, dealers, OPPONENT_CONFIGS, factory, n_tables, seed, tables=tables)
+    df = res.summary(reference="mc_optimizer")
+    _save(df, "handbook_tournament", cfg, {"n_tables": n_tables, "seed": seed, "mc_budget": budget,
+                                           "heldout_configs": list(HELDOUT_CONFIGS)})
+    lines, plans = [], []
+    for h in tables[:, 0]:
+        _, key, j = pb.choose_explained(pb.searcher.search(h))
+        lines.append(key)
+        plans.append(j)
+    lines, plans = np.array(lines), np.array(plans)
+    recs = []
+    for k in np.unique(lines):
+        m = lines == k
+        hb = np.mean([res.rows_won[("rules_handbook", o)][m].mean() for o in OPPONENT_CONFIGS])
+        mc = np.mean([res.rows_won[("mc_optimizer", o)][m].mean() for o in OPPONENT_CONFIGS])
+        recs.append({"situation": k, "share": float(m.mean()), "handbook_rows": hb, "optimizer_rows": mc,
+                     "gap": mc - hb, "plan_A": float((plans[m] == 0).mean()), "plan_B": float((plans[m] == 1).mean()),
+                     "otherwise": float((plans[m] == -1).mean())})
+    _save(pd.DataFrame(recs).sort_values("share", ascending=False), "handbook_lines_test", cfg, {"seed": seed})
+    return df

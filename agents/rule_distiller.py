@@ -390,6 +390,9 @@ def ruleset_from_json(d: dict, cfg: RulesConfig):
     if d.get("rules_hash") and d["rules_hash"] != cfg.short_hash():
         raise ValueError(f"ruleset was trained under rules hash {d['rules_hash']}, "
                          f"current config is {cfg.short_hash()}")
+    if d.get("kind") == "playbook":
+        from .playbook import PlaybookRuleSet
+        return PlaybookRuleSet(d["name"], d["entries"], cfg, d.get("meta", {}))
     if d.get("kind") == "flowchart":
         return FlowchartRuleSet(d["name"], d["methods"], d["nodes"], cfg, d.get("meta", {}))
     if d.get("kind") == "scored":
