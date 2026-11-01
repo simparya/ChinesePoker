@@ -6,11 +6,9 @@ import secrets
 import numpy as np
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, jsonify, request, send_file
-from game.deck import deal
-from game.cards import label
+from game.cards import label, validate_cards
 from game.hand_ranking import load_rules, rank, category
 from game.layout import valid, enumerate_layouts
-from game.scoring import score_table
 from agents.opponent_simulator import arrange
 from agents.rule_distiller import choose
 
@@ -49,7 +47,8 @@ def new():
         return jsonify(error='Choose a supported difficulty.'), 400
     rules = load_rules(ROOT / 'config/rules.yaml')
     rng = np.random.default_rng(secrets.randbits(64))
-    hands = deal(rng)
+    dealt = rng.permutation(104)[:26].tolist()
+    hands = [dealt[:13], dealt[13:]]
     if difficulty == 'Expert':
         from agents.orchestrator import Orchestrator
         dealer = Orchestrator(rules).decide(hands[0], rng=rng, budget=4).layout
@@ -60,7 +59,7 @@ def new():
         dealer = choose(enumerate_layouts(hands[0], rules), payload['model'])
     else:
         dealer = arrange(hands[0], 'random' if difficulty == 'Easy' else 'balanced', rules, rng)
-    layouts = [dealer, None, arrange(hands[2], 'balanced', rules, rng), arrange(hands[3], 'greedy', rules, rng)]
+    layouts = [dealer, None]
     initial = arrange(hands[1], 'random', rules, rng)
     state = {'hands': hands, 'layouts': layouts, 'rules': rules.metadata(), 'difficulty': difficulty}
     token = cipher().encrypt(json.dumps(state).encode()).decode()
@@ -73,10 +72,26 @@ def submit():
         state = json.loads(cipher().decrypt(data['token'].encode(), ttl=7200))
         rules = load_rules(ROOT / 'config/rules.yaml')
         rows = data['rows']
+        if len(state['hands']) != 2 or len(state['layouts']) != 2:
+            raise ValueError()
         if state['rules'] != rules.metadata() or not valid(state['hands'][1], rows, rules):
             raise ValueError()
         state['layouts'][1] = rows
-        result = score_table(state['hands'], state['layouts'], rules)
-        return jsonify(score=result, players=[{'name': name, 'rows': cards(layout), 'categories': [category(rank(row, rules)) for row in layout]} for name, layout in zip(('AI dealer', 'You', 'Bot 2', 'Bot 3'), state['layouts'])])
+        result = score_duel(state['hands'], state['layouts'], rules)
+        return jsonify(score=result, players=[{'name': name, 'rows': cards(layout), 'categories': [category(rank(row, rules)) for row in layout]} for name, layout in zip(('AI dealer', 'You'), state['layouts'])])
     except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
         return jsonify(error='Use exactly 3 / 5 / 5 cards, with front ≤ middle ≤ back. If your round expired, deal again.'), 400
+
+
+def score_duel(hands, layouts, rules):
+    """Three matching rows; ties belong to the dealer."""
+    if len(hands) != 2 or len(layouts) != 2:
+        raise ValueError('Dealer and one player required')
+    validate_cards([c for hand in hands for c in hand], 26)
+    if not all(valid(hand, layout, rules) for hand, layout in zip(hands, layouts)):
+        raise ValueError('Illegal layout')
+    strengths = [[rank(row, rules) for row in layout] for layout in layouts]
+    wins = [a >= b for a, b in zip(*strengths)]
+    ties = [a == b for a, b in zip(*strengths)]
+    return {'dealer_wins': sum(wins), 'player_wins': 3 - sum(wins),
+            'comparisons': [wins], 'ties': [ties], 'strengths': strengths}
