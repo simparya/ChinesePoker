@@ -1,0 +1,8 @@
+[project]
+name = "chinese-poker-web"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["Flask>=3.1,<4", "cryptography>=44,<47", "numpy>=1.26,<3", "scipy>=1.11,<2", "PyYAML>=6,<7"]
+
+[tool.vercel]
+entrypoint = "public_web.server:app"

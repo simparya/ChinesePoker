@@ -202,3 +202,22 @@ one-on-one diagnostic**. Start `streamlit run app.py` for the current two-deck,
 four-player competition environment. GitHub Pages cannot host this Python backend;
 a Python-capable host is needed for sharing. Use a private HTTPS deployment for
 human testing; no public deployment or real-money system is provided.
+
+## Public Vercel game
+
+The current two-deck engine also has a stateless Flask interface in `public_web/`.
+`pyproject.toml` explicitly selects `public_web.server:app`; do not use the legacy
+`chinese_poker.web:Handler` entry point. This interface supports one human against
+the dealer and two bots, all four difficulty levels, card swaps, foul validation,
+and the complete table reveal. Expert uses a fixed four-table scenario budget.
+
+Set `POKER_ROUND_KEY` to a Fernet key in the hosting environment (keep it secret),
+then deploy this repository to the existing Vercel Python project. For local play,
+install `public_web/requirements.txt` and run `flask --app public_web.server run`.
+The key can be generated with `cryptography.fernet.Fernet.generate_key()`.
+Encrypted round tokens expire after two hours and work across instances. There
+is no public leaderboard or permanent game storage; repeated submissions do not
+create records. The Streamlit app remains available with its original command.
+
+For a public link, disable Vercel Authentication protection on production. Keep
+preview protection enabled if desired. Game tests: `pytest tests/test_public_web.py`.
