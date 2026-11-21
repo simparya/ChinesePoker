@@ -107,6 +107,8 @@ def prepare(run_dir, mode):
 
 
 def agent_prompt(run_dir, role):
+    # GitHub artifacts preserve files, not empty directories. Recreate this after restore.
+    (run_dir / 'outputs').mkdir(parents=True, exist_ok=True)
     if role not in ROLES:
         raise ValueError('Unknown role')
     instructions = ROOT / 'agents' / (role + '.md')

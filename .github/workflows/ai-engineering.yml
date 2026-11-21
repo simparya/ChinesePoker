@@ -235,18 +235,6 @@ jobs:
           python -m automation.orchestrator sanitize --mode '${{ inputs.mode }}' --run-dir .ai-run
           python -m automation.orchestrator plan --mode '${{ inputs.mode }}' --run-dir .ai-run
           python -m automation.orchestrator agent-prompt --mode '${{ inputs.mode }}' --run-dir .ai-run --role github-issue-manager
-      - name: Review issue plans in a separate role
-        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
-        timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
-        with:
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          permission-profile: ':read-only'
-          safety-strategy: drop-sudo
-          model: ${{ vars.AI_AUTOMATION_MODEL }}
-          effort: medium
-          prompt-file: .ai-run/prompts/github-issue-manager.md
-          output-schema-file: .ai-run/schema.json
-          output-file: .ai-run/outputs/github-issue-manager.json
       - name: Validate outputs and select bounded implementation
         id: task
         env:
@@ -272,8 +260,57 @@ jobs:
           name: ai-plan
           path: .ai-run/
           retention-days: 30
-  publish-issues:
+  issue-review:
+    # drop-sudo is irreversible: every Codex invocation gets a fresh runner job.
     needs: [gate, plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.base_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-plan
+          path: .ai-run
+      - name: Prepare issue-review input and output directories
+        run: python -m automation.orchestrator agent-prompt --mode '${{ inputs.mode }}' --run-dir .ai-run --role github-issue-manager
+      - name: Review issue plans in a separate role
+        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
+        timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ':read-only'
+          safety-strategy: drop-sudo
+          model: ${{ vars.AI_AUTOMATION_MODEL }}
+          effort: medium
+          prompt-file: .ai-run/prompts/github-issue-manager.md
+          output-schema-file: .ai-run/schema.json
+          output-file: .ai-run/outputs/github-issue-manager.json
+      - name: Validate the independent issue review
+        run: |
+          python -m automation.orchestrator sanitize --mode '${{ inputs.mode }}' --run-dir .ai-run
+          python - <<'PYCODE'
+          import json
+          from pathlib import Path
+          result = json.loads(Path('.ai-run/outputs/github-issue-manager.json').read_text())
+          if result['status'] != 'ok':
+              raise SystemExit('Independent issue review did not pass')
+          PYCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-issue-review
+          path: .ai-run/outputs/github-issue-manager.json
+          include-hidden-files: true
+          retention-days: 14
+  publish-issues:
+    needs: [gate, plan, issue-review]
     if: needs.gate.outputs.dry_run == 'false' && needs.gate.outputs.stage != 'readonly'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -312,8 +349,8 @@ jobs:
             .ai-input/issue-state.json
           retention-days: 30
   implement:
-    needs: [gate, plan, publish-issues]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_task == 'true' && (needs.publish-issues.result == 'success' || needs.publish-issues.result == 'skipped')
+    needs: [gate, plan, issue-review, publish-issues]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.issue-review.result == 'success' && needs.plan.outputs.has_task == 'true' && (needs.publish-issues.result == 'success' || needs.publish-issues.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -502,7 +539,7 @@ jobs:
             .ai-input/pr-state.json
           retention-days: 30
   report:
-    needs: [gate, prepare, inspect, plan, publish-issues, implement, qa, publish-prs]
+    needs: [gate, prepare, inspect, plan, issue-review, publish-issues, implement, qa, publish-prs]
     if: always() && needs.gate.outputs.due == 'true' && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -539,6 +576,11 @@ jobs:
           pattern: ai-*-results
           path: .ai-run
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.issue-review.result == 'success'
+        with:
+          name: ai-issue-review
+          path: .ai-run/outputs
       - name: Prepare evidence-based report
         env:
           AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
