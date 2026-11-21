@@ -206,7 +206,7 @@ def test_budget_reservation_upload_precedes_ai_and_survives_cancelled_run(tmp_pa
         def __enter__(self): return self
         def __exit__(self,*args): self.close()
     monkeypatch.setattr(orchestrator,'client',lambda:API())
-    monkeypatch.setattr(urllib.request,'urlopen',lambda *args,**kwargs:Response(archive.getvalue()))
+    monkeypatch.setattr('automation.safe_http.open_artifact',lambda *args,**kwargs:Response(archive.getvalue()))
     orchestrator.restore(tmp_path/'restored')
     assert StateManager(tmp_path/'restored/state.json').state['budget']==ledger['budget']
     root=Path(__file__).resolve().parents[2]

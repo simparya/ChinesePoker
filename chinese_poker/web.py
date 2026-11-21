@@ -34,7 +34,8 @@ class Rooms:
             deck = random.SystemRandom().sample(DECK, 52)
             hands = [deck[i:i+13] for i in range(0, 26 if mode == "duel" else 52, 13)]
             arrangements = [None] * humans + [
-                self.model.predict(h, random.Random(secrets.randbits(128)), 64)
+                # Bot policy sampling only; dealing and seat tokens use cryptographic randomness.
+                self.model.predict(h, random.Random(secrets.randbits(128)), 64)  # nosec B311
                 for h in hands[humans:]]
             self.rooms[room_id] = {'created': now, 'mode': mode, 'humans': humans, 'hands': hands,
                                    'arrangements': arrangements, 'tokens': []}

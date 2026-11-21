@@ -2,7 +2,8 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
+# Reviewed controller-owned argv execution; no shell or publisher credentials.
+import subprocess  # nosec B404
 import os
 import signal
 import sys
@@ -32,7 +33,8 @@ def scan(root):
     results = {}
     for name, command in commands.items():
         try:
-            process = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            # Fixed scanner module argv using sys.executable; isolated env and bounded process group.
+            process = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)  # nosec B603
             try:
                 stdout, _ = process.communicate(timeout=120)
                 results[name] = summarize(name, process.returncode, stdout)

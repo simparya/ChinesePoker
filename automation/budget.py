@@ -8,10 +8,11 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import xml.etree.ElementTree as ET
+# Reviewed controller-owned argv execution; no shell or publisher credentials.
+import subprocess  # nosec B404
 from . import orchestrator as core
 from .config import Config, boolean
+from .process_paths import git_executable
 from .codex_runner import isolated_environment
 from .daily_pipeline import reproduce_findings
 from .state_manager import StateManager
@@ -71,7 +72,8 @@ def compact_context(context, max_chars=10000):
 
 
 def source_digest(root):
-    files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root).decode().split('\0')
+    # Resolved Git executable with controller-defined read-only arguments.
+    files = subprocess.check_output([git_executable(), 'ls-files', '-z'], cwd=root).decode().split('\0')  # nosec B603
     digest = hashlib.sha256()
     for name in sorted(name for name in files if name and (name.endswith(('.py', '.yaml')) or Path(name).name.startswith('requirements'))):
         path = root / name
@@ -84,12 +86,15 @@ def run_checks(run_dir):
     """No API key or GitHub credential is passed to test/scanner commands."""
     import signal
     from .security_scan import scan
+    from defusedxml import ElementTree as ET
+    from defusedxml.common import DefusedXmlException
     run_dir.mkdir(parents=True, exist_ok=True)
     junit = run_dir.resolve() / 'preflight-tests.xml'
     junit.unlink(missing_ok=True)
     command = [os.sys.executable, '-m', 'pytest', '-q', '--tb=short', '--junitxml=' + str(junit)]
     env = isolated_environment(); env.pop('OPENAI_API_KEY', None)
-    process = subprocess.Popen(command, cwd=core.ROOT, env=env, stdout=subprocess.PIPE,
+    # Fixed pytest module argv using sys.executable; no API credentials and bounded process group.
+    process = subprocess.Popen(command, cwd=core.ROOT, env=env, stdout=subprocess.PIPE,  # nosec B603
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         process.communicate(timeout=600)
@@ -103,7 +108,7 @@ def run_checks(run_dir):
             total += 1
             if case.find('failure') is not None or case.find('error') is not None:
                 failed.append(clean(case.get('classname', '') + '::' + case.get('name', ''), 250))
-    except (OSError, ET.ParseError):
+    except (OSError, ET.ParseError, DefusedXmlException):
         pass
     # Raw pytest messages may contain sensitive values; keep only counts/test IDs.
     junit.unlink(missing_ok=True)
