@@ -194,6 +194,7 @@ jobs:
     outputs:
       has_task: ${{ steps.task.outputs.has_task }}
       coding_role: ${{ steps.task.outputs.coding_role }}
+      inspection_complete: ${{ steps.aggregate.outputs.complete }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -213,10 +214,19 @@ jobs:
           path: .ai-run/outputs
           merge-multiple: true
       - name: Aggregate inspection evidence
+        id: aggregate
         run: |
           python -m automation.orchestrator aggregate --mode '${{ inputs.mode }}' --run-dir .ai-run
           python -m automation.orchestrator agent-prompt --mode '${{ inputs.mode }}' --run-dir .ai-run --role orchestrator
+          python - <<'PYCODE'
+          import json, os
+          from pathlib import Path
+          complete = json.loads(Path('.ai-run/analysis.json').read_text()).get('complete') is True
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f'complete={str(complete).lower()}\n')
+          PYCODE
       - name: Prioritize with an independent coordinator task
+        if: steps.aggregate.outputs.complete == 'true'
         uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
         timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
         with:
@@ -261,6 +271,7 @@ jobs:
           path: .ai-run/
           retention-days: 30
   issue-review:
+    if: needs.plan.outputs.inspection_complete == 'true'
     # drop-sudo is irreversible: every Codex invocation gets a fresh runner job.
     needs: [gate, plan]
     runs-on: ubuntu-latest
@@ -589,7 +600,7 @@ jobs:
           python -m automation.orchestrator report --mode '${{ inputs.mode }}' --run-dir .ai-run
           python -m automation.orchestrator agent-prompt --mode '${{ inputs.mode }}' --run-dir .ai-run --role documentation-agent
       - name: Separate documentation and reporting role
-        if: needs.gate.outputs.ready == 'true'
+        if: needs.gate.outputs.ready == 'true' && needs.inspect.result == 'success' && needs.plan.result == 'success'
         uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1
         timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
         with:
