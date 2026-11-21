@@ -135,7 +135,7 @@ def test_resumed_feature_publishes_original_proposal_not_new_ranking(tmp_path, m
     folder = tmp_path / 'run'
     task_id = 'feature-' + hashlib.sha256(feature['name'].encode()).hexdigest()
     orchestrator.dump(folder / 'task.json', {'role': 'feature-developer', 'task_id': task_id, 'feature_proposal': feature})
-    orchestrator.dump(folder / 'analysis.json', {'findings': [], 'features': [newer]})
+    orchestrator.dump(folder / 'analysis.json', {'complete': True, 'findings': [], 'features': [newer]})
     client = GitHubClient('simparya/ChinesePoker', dry_run=True,
                           transport=lambda *args: (200, {}, b'[]'))
     monkeypatch.setattr(orchestrator, 'client', lambda **kwargs: client)

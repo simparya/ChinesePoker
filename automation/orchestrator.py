@@ -156,9 +156,17 @@ def sanitize(run_dir):
                 count = len(raw['findings'])
                 raw.update(summary=f'Private security review required; {count} findings withheld.', findings=[], features=[], task=None)
             dump(path, scrub(raw))
-        except Exception:
-            path.unlink(missing_ok=True)  # Never upload an invalid unredacted response.
-            raise
+        except (ValueError, TypeError):
+            # A failed provider call can leave an empty/partial last-message file.
+            # Discard all untrusted content, preserving only a safe, explicit blocker.
+            if path.stem not in ROLES:
+                path.unlink(missing_ok=True)
+                raise ValueError('Unexpected agent output filename') from None
+            blocked = {'agent': path.stem, 'status': 'blocked',
+                       'summary': 'Codex did not provide valid structured output. Check the preceding Codex step for provider, quota, authentication or timeout errors.',
+                       'findings': [], 'features': [], 'task': None}
+            validate_agent_output(blocked, path.stem)
+            dump(path, blocked)
 
 
 def aggregate(run_dir, mode):
@@ -260,6 +268,14 @@ def plan(run_dir, mode):
 
 
 def changes(run_dir):
+    task = read(run_dir / 'task.json', {})
+    role = task.get('role')
+    if role not in ('debugging-agent', 'feature-developer'):
+        raise RuntimeError('No eligible coding task')
+    result = read(run_dir / 'outputs' / (role + '.json'))
+    validate_agent_output(result, role)
+    if result['status'] != 'ok':
+        raise RuntimeError('Coding agent did not complete; no patch can be published')
     context = read(run_dir / 'context.json')
     names = git('diff', '--name-only', context['base_sha']).splitlines()
     names += git('ls-files', '--others', '--exclude-standard').splitlines()
@@ -352,6 +368,8 @@ def publish_issues(run_dir):
     from .issue_manager import IssueManager
     config = Config.from_env(); state = StateManager(run_dir / 'state.json')
     analysis = read(run_dir / 'analysis.json', {})
+    if analysis.get('complete') is not True:
+        raise RuntimeError('Required inspection is incomplete; no issues can be published')
     api = client(write=config.stage in ('issues', 'repairs', 'features'))
     manager = IssueManager(api, state=state, max_issues=config.max_issues)
     result = manager.publish(analysis.get('findings', []))
@@ -439,10 +457,16 @@ def report(run_dir, mode):
     task = read(run_dir / 'task.json')
     qa = read(run_dir / 'qa-tests.json', {})
     jobs_passed = all(item.get('result') not in ('failure', 'cancelled') for item in job_results.values())
-    completed = analysis.get('complete', False) and jobs_passed and not context.get('errors')
+    role_statuses = dict(analysis.get('agents', {}))
+    for path in (run_dir / 'outputs').glob('*.json'):
+        response = read(path)
+        validate_agent_output(response, path.stem)
+        role_statuses[path.stem] = response['status']
+    completed = (analysis.get('complete', False) and jobs_passed and not context.get('errors')
+                 and all(status == 'ok' for status in role_statuses.values()))
     if task and not qa.get('passed'):
         completed = False
-    value = {'mode': mode, 'completed': completed, 'job_results': {key: item.get('result') for key, item in job_results.items()}, 'agents': analysis.get('agents', {}),
+    value = {'mode': mode, 'completed': completed, 'job_results': {key: item.get('result') for key, item in job_results.items()}, 'agents': role_statuses,
              'files_analyzed_scope': len(context.get('tracked_files', [])),
              'confirmed_bugs': sum(f.get('classification') == 'CONFIRMED' for f in analysis.get('findings', [])),
              'feature_proposals': analysis.get('features', []), 'issue_results': read(run_dir / 'issue-results.json', []),
