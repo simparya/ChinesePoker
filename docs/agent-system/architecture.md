@@ -109,3 +109,13 @@ never receives a write-capable repository token. A publisher does not execute
 agent-generated shell commands. Security findings and protected operations are
 not public automatic issue/PR tasks. All created pull requests remain drafts;
 merging and protected operations require human decisions.
+
+## Default cost-saving profile
+
+The daily/weekly wrappers call `ai-budget.yml`: deterministic checks first, then
+one eligible read-only analysis call and, only when budget and acceptance gates
+permit, one coding call and one independent QA call. Reporting/publishing use no
+AI. The original ten-role graph remains reusable for explicit advanced use. See
+[cost-saving.md](cost-saving.md) for cache reservations, manual opt-in, mode
+limits and compact context. Logical responsibilities are combined in budget
+analysis; this profile does not claim ten independent model executions.

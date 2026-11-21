@@ -3,6 +3,15 @@ on:
   schedule:
     - cron: '0 12,13 * * *'
   workflow_dispatch:
+    inputs:
+      allow_paid_ai:
+        description: 'Allow paid AI for this manual run (checks are always free of OpenAI calls)'
+        type: boolean
+        default: false
+      force_ai:
+        description: 'Retry an already attempted task; requires allow_paid_ai'
+        type: boolean
+        default: false
 permissions: {}
 concurrency:
   group: ai-engineering-${{ github.repository }}
@@ -16,8 +25,10 @@ jobs:
       actions: read
       issues: write
       pull-requests: write
-    uses: ./.github/workflows/ai-engineering.yml
+    uses: ./.github/workflows/ai-budget.yml
     with:
       mode: daily
+      allow_paid_ai: ${{ inputs.allow_paid_ai || false }}
+      force_ai: ${{ inputs.force_ai || false }}
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

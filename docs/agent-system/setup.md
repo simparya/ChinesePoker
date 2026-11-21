@@ -1,5 +1,7 @@
 # Setup and staged activation
 
+**Scheduled runs now use [budget mode](cost-saving.md).** Start there for cost controls, paid manual opt-in, default one-call daily triage and three-call weekly development. The original ten-role workflow below is retained as an advanced opt-in profile; its eight/nine-call topology is no longer the scheduled default.
+
 Start with [the baseline](repository-baseline.md). The automation is a separate
 Python subsystem; it does not require rewriting or retraining the poker model.
 Use the existing checkout in each isolated cloud task. Do not create additional
