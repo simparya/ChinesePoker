@@ -10,7 +10,8 @@ processes, and uses deterministic publishing and reporting.
 
 | Situation | OpenAI calls |
 | --- | ---: |
-| Daily tests/scanners pass | 0 |
+| Daily tests/scanners pass, daily feature mode off (default) | 0 |
+| Daily feature mode enabled with a healthy baseline and three-call budget | At most 3 |
 | Missing key, automation disabled, or master call limit 0 | 0 |
 | Manual run without the paid-AI checkbox | 0 |
 | Scanner unavailable or security findings need private review | 0 |
@@ -56,6 +57,7 @@ Existing repository values are preserved; merging this code changes no settings.
 | `AI_AUTOMATION_DRY_RUN` | `true` | Prevents GitHub writes; eligible AI still costs API credits. |
 | `AI_AUTOMATION_STAGE` | `readonly` | `issues`, `repairs`, and `features` progressively permit publication/implementation. Weekly feature AI requires `features`. |
 | `AI_MAX_AGENT_CALLS` | `3` | Master per-run ceiling. `0` guarantees no AI calls; `1` or `2` permits analysis only. Values above 3 do not add calls in budget mode. |
+| `AI_DAILY_FEATURES` | `false` | Opt in to small daily features; see [daily feature setup](daily-features.md). Skips redundant weekly paid feature runs. |
 | `AI_DAILY_MAX_AGENT_CALLS` | `1` | Daily ceiling, further bounded by the master ceiling. Set 0 for daily checks with no AI. Set 3 to permit eligible daily repairs with independent QA. |
 | `AI_WEEKLY_MAX_AGENT_CALLS` | `3` | Weekly ceiling, further bounded by the master ceiling. Set 0 to disable paid weekly research. |
 | `AI_AGENT_TIMEOUT_MINUTES` | `5` | Per-call time limit, 1–15 minutes. |
