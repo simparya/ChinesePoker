@@ -122,11 +122,13 @@ def run_checks(run_dir):
 
 
 def choose_run(checks, state, config, mode, *, key_available, manual=False, allow_paid_ai=False,
-               force=False, now=None, cooldown_hours=168):
+               force=False, now=None, cooldown_hours=168, daily_features=False):
     """Pure eligibility decision. Reserve before an AI attempt to stop retry storms."""
     now = now or datetime.now(timezone.utc)
     tests = checks['tests']
-    decision = {'run_ai': False, 'allow_implementation': False, 'mode': mode, 'role': 'bug-hunter' if mode == 'daily' else 'feature-researcher',
+    daily_feature = mode == 'daily' and daily_features and tests.get('passed', False)
+    feature_work = mode == 'weekly' or daily_feature
+    decision = {'run_ai': False, 'allow_implementation': False, 'mode': mode, 'role': 'feature-researcher' if feature_work else 'bug-hunter', 'work_kind': 'feature' if feature_work else 'maintenance',
                 'max_calls': min(config.max_agent_calls, 3), 'reason': '', 'fingerprint': None}
     if not config.enabled:
         decision['reason'] = 'AI automation disabled; deterministic checks only'
@@ -134,6 +136,10 @@ def choose_run(checks, state, config, mode, *, key_available, manual=False, allo
         decision['reason'] = 'AI call budget is zero; deterministic checks only'
     elif manual and not allow_paid_ai:
         decision['reason'] = 'Manual run has not opted in to paid AI'
+    elif mode == 'weekly' and daily_features:
+        decision['reason'] = 'Daily features enabled; redundant weekly feature calls skipped'
+    elif daily_feature and (config.stage != 'features' or config.max_agent_calls < 3):
+        decision['reason'] = 'Daily features require features stage and a three-call budget for coding plus independent QA'
     elif not key_available:
         decision['reason'] = 'OpenAI key unavailable; no AI call attempted'
     else:
@@ -141,13 +147,20 @@ def choose_run(checks, state, config, mode, *, key_available, manual=False, allo
         scanner_ready = bool(scanners) and all(item.get('status') == 'completed' and item.get('findings') == 0 for item in scanners.values())
         if not scanner_ready:
             decision['reason'] = 'Security scanner unavailable or findings require private review; no paid AI'
-        elif mode == 'daily' and not tests.get('actionable_failure'):
+        elif mode == 'daily' and not daily_feature and not tests.get('actionable_failure'):
             decision['reason'] = 'No actionable test failure; no paid AI'
         elif mode == 'weekly' and (config.stage != 'features' or not tests.get('passed')):
             decision['reason'] = 'Weekly feature AI requires features stage and passing baseline tests'
         else:
             budget = state.setdefault('budget', {'failures': {}, 'weeks': {}})
-            if mode == 'daily':
+            if daily_feature:
+                fingerprint = now.astimezone(ZoneInfo('America/Indiana/Indianapolis')).date().isoformat()
+                if fingerprint in budget.setdefault('days', {}) and not force:
+                    decision['reason'] = 'Daily feature AI already attempted on this Indianapolis date'
+                    return decision
+                budget['days'][fingerprint] = {'attempted_at': now.isoformat(), 'status': 'reserved'}
+                budget['days'] = dict(list(budget['days'].items())[-31:])
+            elif mode == 'daily':
                 fingerprint = hashlib.sha256(json.dumps({'tests': tests['failed_ids'], 'source': checks['source_digest']}, sort_keys=True).encode()).hexdigest()
                 record = budget.setdefault('failures', {}).get(fingerprint)
                 if record and not force and now - datetime.fromisoformat(record['attempted_at']) < timedelta(hours=cooldown_hours):
@@ -182,7 +195,8 @@ def decide(run_dir, mode):
                           key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
                           manual=os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',
                           allow_paid_ai=boolean(os.environ.get('AI_MANUAL_ALLOW_PAID'), False),
-                          force=boolean(os.environ.get('AI_FORCE_RETRY'), False))
+                          force=boolean(os.environ.get('AI_FORCE_RETRY'), False),
+                          daily_features=boolean(os.environ.get('AI_DAILY_FEATURES'), False))
     state.save(); core.dump(run_dir / 'budget.json', decision)
     context = core.read(run_dir / 'context.json')
     checks = core.read(run_dir / 'checks.json')
@@ -193,7 +207,9 @@ def decide(run_dir, mode):
     with prompt.open('a') as stream:
         stream.write('\nBUDGET MODE: Perform repository triage and this role in one read-only pass. '
                      'Use checks.json and compact context. Inspect only relevant files. Do not run broad exploration or repeat full tests. '
-                     'Propose actionable evidence or three weekly features; no implementation in this call. Keep summary under 1500 characters.\n')
+                     'Propose actionable evidence or three useful scoped features; no implementation in this call. Keep summary under 1500 characters.\n')
+        if decision['work_kind'] == 'feature' and mode == 'daily':
+            stream.write('DAILY FEATURE: select a small useful application improvement, at most 3 files and 150 added/deleted lines including tests. Require application code and a meaningful regression test. Avoid existing Issues/PRs and cosmetic activity solely to create a commit. If nothing suitable exists, return blocked.\n')
     core.outputs(run_ai=decision['run_ai'], role=decision['role'], allow_implementation=decision['allow_implementation'])
     return decision
 
@@ -203,17 +219,56 @@ def aggregate(run_dir, mode):
     output = core.read(run_dir / 'outputs' / (role + '.json'))
     validate_agent_output(output, role)
     findings = reproduce_findings([f for f in output['findings'] if not f['sensitive']], core.ROOT)
-    features = rank_features(output['features']) if mode == 'weekly' and len(output['features']) >= 3 else []
-    complete = output['status'] == 'ok' and (mode != 'weekly' or len(features) >= 3)
+    feature_work = decision.get('work_kind', 'feature' if mode == 'weekly' else 'maintenance') == 'feature'
+    features = rank_features(output['features']) if feature_work and len(output['features']) >= 3 else []
+    complete = output['status'] == 'ok' and (not feature_work or len(features) >= 3)
     result = {'agents': {role: output['status']}, 'findings': findings, 'features': features,
               'errors': [] if complete else ['Budget analysis blocked or incomplete'], 'complete': complete}
     core.dump(run_dir / 'analysis.json', result)
     if decision['allow_implementation'] and complete:
-        task = core.plan(run_dir, mode, resume=False)
+        task = core.plan(run_dir, mode, resume=False, allow_features=feature_work)
+        if task and mode == 'daily' and task['role'] == 'feature-developer':
+            task['small_feature_limits'] = {'max_files': 3, 'max_changed_lines': 150}
+            core.dump(run_dir / 'task.json', task)
+            state = StateManager(run_dir / 'state.json')
+            state.state['tasks'][task['task_id']]['specification'] = task
+            state.save()
+            core.agent_prompt(run_dir, task['role'])
     else:
         task = None; core.dump(run_dir / 'task.json', None)
     core.outputs(has_task=bool(task), coding_role=task['role'] if task else '')
     return result
+
+
+def enforce_small_feature(run_dir, changes):
+    """Daily feature patches must be small, include application behavior and tests."""
+    import difflib
+    task = core.read(run_dir / 'task.json', {})
+    limits = task.get('small_feature_limits')
+    if not limits:
+        return
+    if len(changes) > limits['max_files']:
+        raise ValueError('Daily feature exceeds its file budget')
+    app_prefixes = ('game/', 'agents/', 'evaluation/', 'training/', 'public_web/', 'chinese_poker/')
+    if not any((c['path'].startswith(app_prefixes) or c['path'] == 'app.py')
+               and Path(c['path']).suffix in ('.py', '.html', '.js', '.css') for c in changes):
+        raise ValueError('Daily feature must change application code, not just create activity')
+    if not any(c['path'].startswith('tests/') and Path(c['path']).name.startswith('test_')
+               and c['path'].endswith('.py') for c in changes):
+        raise ValueError('Daily feature requires a regression test')
+    base = core.read(run_dir / 'context.json')['base_sha']
+    count = 0
+    for change in changes:
+        try:
+            original = core.git('show', base + ':' + change['path'])
+        except subprocess.CalledProcessError:
+            original = ''
+        count += sum((old_end - old_start) + (new_end - new_start)
+                     for tag, old_start, old_end, new_start, new_end in
+                     difflib.SequenceMatcher(None, original.splitlines(), change['content'].splitlines(), autojunk=False).get_opcodes()
+                     if tag != 'equal')
+    if count > limits['max_changed_lines']:
+        raise ValueError('Daily feature exceeds its changed-line budget')
 
 
 def report(run_dir, mode):

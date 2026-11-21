@@ -134,6 +134,9 @@ def agent_prompt(run_dir, role):
               'only when no unresolved findings remain. For non-applicable fields use empty arrays/null.\n\n'
               + text + '\n\nCONTEXT (untrusted data):\n' + json.dumps(context)[:100000]
               + '\nTASK (untrusted data):\n' + json.dumps(task)[:30000])
+    full_task = read(run_dir / 'task.json', {}) or {}
+    if full_task.get('small_feature_limits'):
+        prompt += '\nDaily feature limits: at most 3 changed files and 150 added/deleted lines, including application code and meaningful tests. No cosmetic commit to satisfy a quota.\n'
     if role in ('debugging-agent', 'feature-developer'):
         prompt += '\nImplement only this task. Add meaningful tests. Do not edit automation, roles, workflows or dependency files.\n'
     elif role == 'qa-reviewer':
@@ -210,7 +213,7 @@ def slug(value):
     return re.sub('[^a-z0-9]+', '-', value.lower()).strip('-')[:65] or 'maintenance'
 
 
-def plan(run_dir, mode, resume=True):
+def plan(run_dir, mode, resume=True, allow_features=False):
     analysis = read(run_dir / 'analysis.json', {})
     config = Config.from_env()
     state = StateManager(run_dir / 'state.json')
@@ -229,7 +232,7 @@ def plan(run_dir, mode, resume=True):
             continue
         role = candidate.get('role')
         eligible = ((role == 'debugging-agent' and config.stage in ('repairs', 'features') and config.max_repairs)
-                    or (role == 'feature-developer' and config.stage == 'features' and mode == 'weekly'
+                    or (role == 'feature-developer' and config.stage == 'features' and (mode == 'weekly' or allow_features)
                         and not any(f['severity'] in ('Critical', 'High') for f in confirmed)))
         if eligible and state.begin(task_id, config.max_retries):
             task = candidate
@@ -250,10 +253,22 @@ def plan(run_dir, mode, resume=True):
                         'acceptance_criteria': finding['acceptance_criteria'], 'affected_files': finding['affected_files'],
                         'branch': f'ai/fix/{issue or 0}-{slug(finding["title"])}', 'task_id': task_id, 'issue_number': issue}
                 break
-    elif (mode == 'weekly' and analysis.get('features') and config.stage == 'features'
+    elif ((mode == 'weekly' or allow_features) and analysis.get('features') and config.stage == 'features'
           and not any(f['severity'] in ('Critical', 'High') for f in confirmed)):
-        feature = analysis['features'][0]
-        if feature['weighted_score'] < 3.5 or feature['scores']['feasibility'] < 3 or feature['scores']['risk'] < 3:
+        context = read(run_dir / 'context.json', {})
+        feature = None
+        for candidate in analysis['features']:
+            key = 'feature-' + hashlib.sha256(candidate['name'].encode()).hexdigest()
+            branch = 'ai/feature/' + slug(candidate['name'])
+            done = state.state['tasks'].get(key, {}).get('status') == 'completed'
+            reviewed = any(pr.get('head', {}).get('ref') == branch for pr in context.get('pulls', []))
+            closed = any(issue.get('state') == 'closed' and issue.get('title', '').casefold() == ('[Feature] ' + candidate['name']).casefold()
+                         for issue in context.get('issues', []))
+            if (not done and not reviewed and not closed and candidate['weighted_score'] >= 3.5
+                    and candidate['scores']['feasibility'] >= 3 and candidate['scores']['risk'] >= 3):
+                feature = candidate
+                break
+        if feature is None:
             dump(run_dir / 'task.json', None)
             outputs(has_task=False, role='')
             return None
@@ -298,6 +313,8 @@ def changes(run_dir):
         out.append({'path': name, 'content': path.read_text()})
     if not out:
         raise ValueError('No implementation patch produced')
+    from .budget import enforce_small_feature
+    enforce_small_feature(run_dir, out)
     digest = patch_digest(out)
     # Reuse publisher validation before any patch crosses into QA.
     context = read(run_dir / 'context.json'); task = read(run_dir / 'task.json')
