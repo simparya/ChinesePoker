@@ -1,0 +1,254 @@
+"""Cost-aware control plane: deterministic checks, deduplicated AI, three-call ceiling."""
+import argparse
+from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from zoneinfo import ZoneInfo
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+from . import orchestrator as core
+from .config import Config, boolean
+from .codex_runner import isolated_environment
+from .daily_pipeline import reproduce_findings
+from .state_manager import StateManager
+from .validation import SECRET_PATTERN, validate_agent_output
+from .weekly_pipeline import rank_features
+
+
+def clean(value, limit=400):
+    text = str(value)
+    for name in ('OPENAI_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN_READ', 'GH_TOKEN_WRITE'):
+        secret = os.environ.get(name)
+        if secret and len(secret) > 7:
+            text = text.replace(secret, '[REDACTED]')
+    return SECRET_PATTERN.sub('[REDACTED]', text)[:limit]
+
+
+def compact_context(context, max_chars=10000):
+    """Keep valid JSON and explicit omissions; never truncate serialized JSON."""
+    if max_chars < 2000:
+        raise ValueError('Context budget must be at least 2000 characters')
+    result = {key: context[key] for key in ('mode', 'base_sha', 'base', 'repository', 'dry_run', 'stage', 'github_observed') if key in context}
+    result['errors'] = [clean(item, 200) for item in context.get('errors', [])[:5]]
+    result['recent_commits'] = clean(context.get('recent_commits', ''), 1200)
+    result['tracked_file_count'] = len(context.get('tracked_files', []))
+    result['changed_files'] = [clean(p, 150) for p in context.get('changes_since_success', [])[:30]] if isinstance(context.get('changes_since_success', []), list) else []
+    for resource in ('issues', 'pulls'):
+        records = context.get(resource, [])
+        # Closed records remain available to deterministic publishers, not every model prompt.
+        opened = [item for item in records if item.get('state') == 'open']
+        result[resource] = [{'number': item.get('number'), 'title': clean(item.get('title', ''), 180),
+                             'labels': [clean(label.get('name', ''), 40) for label in item.get('labels', [])[:5]]}
+                            for item in opened[:12]]
+        result[resource + '_omitted'] = len(records) - len(result[resource])
+    runs = context.get('failed_runs', {}).get('workflow_runs', [])
+    result['failed_runs'] = [{'id': item.get('id'), 'name': clean(item.get('name', ''), 100),
+                              'conclusion': item.get('conclusion'), 'head_sha': item.get('head_sha')}
+                             for item in runs[:5]]
+    pending = context.get('unfinished_tasks', {})
+    result['unfinished_tasks'] = [{'id': key, 'status': task.get('status'), 'attempts': task.get('attempts', 0),
+                                    'title': clean(task.get('specification', {}).get('title', ''), 160)}
+                                   for key, task in list(pending.items())[:8]]
+    if context.get('budget_checks'):
+        result['budget_checks'] = context['budget_checks']
+    while len(json.dumps(result)) > max_chars:
+        for key in ('issues', 'pulls', 'failed_runs', 'changed_files', 'unfinished_tasks'):
+            if result.get(key):
+                result[key].pop()
+                result['context_items_omitted'] = result.get('context_items_omitted', 0) + 1
+                break
+        else:
+            result.pop('budget_checks', None)
+            result['errors'] = result['errors'][:1]
+            result['recent_commits'] = result['recent_commits'][:200]
+            if len(json.dumps(result)) > max_chars:
+                raise ValueError('Essential context exceeds prompt budget')
+    return result
+
+
+def source_digest(root):
+    files = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root).decode().split('\0')
+    digest = hashlib.sha256()
+    for name in sorted(name for name in files if name and (name.endswith(('.py', '.yaml')) or Path(name).name.startswith('requirements'))):
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            digest.update(name.encode()); digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def run_checks(run_dir):
+    """No API key or GitHub credential is passed to test/scanner commands."""
+    import signal
+    from .security_scan import scan
+    run_dir.mkdir(parents=True, exist_ok=True)
+    junit = run_dir.resolve() / 'preflight-tests.xml'
+    junit.unlink(missing_ok=True)
+    command = [os.sys.executable, '-m', 'pytest', '-q', '--tb=short', '--junitxml=' + str(junit)]
+    env = isolated_environment(); env.pop('OPENAI_API_KEY', None)
+    process = subprocess.Popen(command, cwd=core.ROOT, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        process.communicate(timeout=600)
+        code = process.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL); process.communicate(); code = 124
+    failed, total = [], 0
+    try:
+        tree = ET.parse(junit)
+        for case in tree.iter('testcase'):
+            total += 1
+            if case.find('failure') is not None or case.find('error') is not None:
+                failed.append(clean(case.get('classname', '') + '::' + case.get('name', ''), 250))
+    except (OSError, ET.ParseError):
+        pass
+    # Raw pytest messages may contain sensitive values; keep only counts/test IDs.
+    junit.unlink(missing_ok=True)
+    scanners = scan(core.ROOT)
+    result = {'tests': {'returncode': code, 'count': total, 'failed_ids': sorted(failed),
+                        'passed': code == 0 and total > 0,
+                        'actionable_failure': code == 1 and bool(failed)},
+              'scanners': scanners, 'source_digest': source_digest(core.ROOT)}
+    core.dump(run_dir / 'checks.json', result)
+    return result
+
+
+def choose_run(checks, state, config, mode, *, key_available, manual=False, allow_paid_ai=False,
+               force=False, now=None, cooldown_hours=168):
+    """Pure eligibility decision. Reserve before an AI attempt to stop retry storms."""
+    now = now or datetime.now(timezone.utc)
+    tests = checks['tests']
+    decision = {'run_ai': False, 'allow_implementation': False, 'mode': mode, 'role': 'bug-hunter' if mode == 'daily' else 'feature-researcher',
+                'max_calls': min(config.max_agent_calls, 3), 'reason': '', 'fingerprint': None}
+    if not config.enabled:
+        decision['reason'] = 'AI automation disabled; deterministic checks only'
+    elif config.max_agent_calls == 0:
+        decision['reason'] = 'AI call budget is zero; deterministic checks only'
+    elif manual and not allow_paid_ai:
+        decision['reason'] = 'Manual run has not opted in to paid AI'
+    elif not key_available:
+        decision['reason'] = 'OpenAI key unavailable; no AI call attempted'
+    else:
+        scanners = checks.get('scanners', {})
+        scanner_ready = bool(scanners) and all(item.get('status') == 'completed' and item.get('findings') == 0 for item in scanners.values())
+        if not scanner_ready:
+            decision['reason'] = 'Security scanner unavailable or findings require private review; no paid AI'
+        elif mode == 'daily' and not tests.get('actionable_failure'):
+            decision['reason'] = 'No actionable test failure; no paid AI'
+        elif mode == 'weekly' and (config.stage != 'features' or not tests.get('passed')):
+            decision['reason'] = 'Weekly feature AI requires features stage and passing baseline tests'
+        else:
+            budget = state.setdefault('budget', {'failures': {}, 'weeks': {}})
+            if mode == 'daily':
+                fingerprint = hashlib.sha256(json.dumps({'tests': tests['failed_ids'], 'source': checks['source_digest']}, sort_keys=True).encode()).hexdigest()
+                record = budget.setdefault('failures', {}).get(fingerprint)
+                if record and not force and now - datetime.fromisoformat(record['attempted_at']) < timedelta(hours=cooldown_hours):
+                    decision['reason'] = 'Unchanged failure already investigated or attempted; cooldown active'
+                    return decision
+                budget['failures'][fingerprint] = {'attempted_at': now.isoformat(), 'status': 'reserved'}
+                # Bound retained fingerprints; recent records are authoritative during cooldown.
+                budget['failures'] = dict(list(budget['failures'].items())[-100:])
+            else:
+                year, week, _ = now.astimezone(ZoneInfo('America/Indiana/Indianapolis')).isocalendar(); fingerprint = f'{year}-W{week:02}'
+                if fingerprint in budget.setdefault('weeks', {}) and not force:
+                    decision['reason'] = 'Weekly feature AI already attempted this week'
+                    return decision
+                budget['weeks'][fingerprint] = {'attempted_at': now.isoformat(), 'status': 'reserved'}
+                budget['weeks'] = dict(list(budget['weeks'].items())[-12:])
+            decision.update(run_ai=True, fingerprint=fingerprint, reason='Eligible bounded AI task',
+                            allow_implementation=config.max_agent_calls >= 3 and config.stage in ('repairs', 'features'))
+    return decision
+
+
+def mode_config(config, mode, env=None):
+    env = os.environ if env is None else env
+    limit = int(env.get('AI_DAILY_MAX_AGENT_CALLS' if mode == 'daily' else 'AI_WEEKLY_MAX_AGENT_CALLS', '1' if mode == 'daily' else '3'))
+    if limit < 0:
+        raise ValueError('Mode call limits must be nonnegative')
+    return replace(config, max_agent_calls=min(config.max_agent_calls, limit, 3))
+
+
+def decide(run_dir, mode):
+    config = mode_config(Config.from_env(), mode); state = StateManager(run_dir / 'state.json')
+    decision = choose_run(core.read(run_dir / 'checks.json'), state.state, config, mode,
+                          key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
+                          manual=os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',
+                          allow_paid_ai=boolean(os.environ.get('AI_MANUAL_ALLOW_PAID'), False),
+                          force=boolean(os.environ.get('AI_FORCE_RETRY'), False))
+    state.save(); core.dump(run_dir / 'budget.json', decision)
+    context = core.read(run_dir / 'context.json')
+    checks = core.read(run_dir / 'checks.json')
+    context['budget_checks'] = {'tests': checks['tests'], 'scanners': checks['scanners']}
+    core.dump(run_dir / 'context.json', context)
+    core.agent_prompt(run_dir, decision['role'])
+    prompt = run_dir / 'prompts' / (decision['role'] + '.md')
+    with prompt.open('a') as stream:
+        stream.write('\nBUDGET MODE: Perform repository triage and this role in one read-only pass. '
+                     'Use checks.json and compact context. Inspect only relevant files. Do not run broad exploration or repeat full tests. '
+                     'Propose actionable evidence or three weekly features; no implementation in this call. Keep summary under 1500 characters.\n')
+    core.outputs(run_ai=decision['run_ai'], role=decision['role'], allow_implementation=decision['allow_implementation'])
+    return decision
+
+
+def aggregate(run_dir, mode):
+    decision = core.read(run_dir / 'budget.json'); role = decision['role']
+    output = core.read(run_dir / 'outputs' / (role + '.json'))
+    validate_agent_output(output, role)
+    findings = reproduce_findings([f for f in output['findings'] if not f['sensitive']], core.ROOT)
+    features = rank_features(output['features']) if mode == 'weekly' and len(output['features']) >= 3 else []
+    complete = output['status'] == 'ok' and (mode != 'weekly' or len(features) >= 3)
+    result = {'agents': {role: output['status']}, 'findings': findings, 'features': features,
+              'errors': [] if complete else ['Budget analysis blocked or incomplete'], 'complete': complete}
+    core.dump(run_dir / 'analysis.json', result)
+    if decision['allow_implementation'] and complete:
+        task = core.plan(run_dir, mode, resume=False)
+    else:
+        task = None; core.dump(run_dir / 'task.json', None)
+    core.outputs(has_task=bool(task), coding_role=task['role'] if task else '')
+    return result
+
+
+def report(run_dir, mode):
+    context = core.read(run_dir / 'context.json', {})
+    checks = core.read(run_dir / 'checks.json', {})
+    budget = core.read(run_dir / 'budget.json', {'run_ai': False, 'reason': 'Checks did not complete'})
+    scanners = checks.get('scanners', {})
+    checks_ok = (checks.get('tests', {}).get('passed', False) and bool(scanners)
+                 and all(v.get('status') == 'completed' and v.get('findings') == 0 for v in scanners.values()))
+    if not (run_dir / 'analysis.json').exists():
+        core.dump(run_dir / 'analysis.json', {'agents': {}, 'findings': [], 'features': [], 'errors': [],
+                    'complete': checks_ok and not budget['run_ai']})
+    result = core.report(run_dir, mode)
+    result['budget'] = budget
+    result['deterministic_checks'] = checks
+    result['checks_passed'] = checks_ok
+    result['ai_call_ceiling'] = budget['max_calls'] if budget['run_ai'] else 0
+    result['cost_usd'] = None
+    result['cost_note'] = 'No API calls when skipped. Eligible runs use at most three calls; dollar cost is not a hard cap. GitHub Actions minutes may be billable separately.'
+    core.dump(run_dir / 'report.json', result)
+    text = '# Budget maintenance report\n\n' + json.dumps(result, indent=2) + '\n'
+    (run_dir / (mode + '_report.md')).write_text(text)
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream: stream.write(text)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=['checks', 'decide', 'aggregate', 'report'])
+    parser.add_argument('--run-dir', type=Path, default=Path('.ai-run'))
+    parser.add_argument('--mode', choices=['daily', 'weekly'], default='daily')
+    args = parser.parse_args()
+    if args.command == 'checks': run_checks(args.run_dir)
+    elif args.command == 'decide': decide(args.run_dir, args.mode)
+    elif args.command == 'aggregate': aggregate(args.run_dir, args.mode)
+    elif args.command == 'report':
+        result = report(args.run_dir, args.mode)
+        if not result['checks_passed'] and not result.get('qa', {}).get('passed'):
+            raise SystemExit(1)
+
+
+if __name__ == '__main__': main()

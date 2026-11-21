@@ -1,0 +1,521 @@
+name: Budget AI engineering
+'on':
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      allow_paid_ai:
+        type: boolean
+        default: false
+      force_ai:
+        type: boolean
+        default: false
+    secrets:
+      OPENAI_API_KEY:
+        required: false
+permissions: {}
+env:
+  AI_AUTOMATION_ENABLED: ${{ vars.AI_AUTOMATION_ENABLED || 'false' }}
+  AI_AUTOMATION_DRY_RUN: ${{ vars.AI_AUTOMATION_DRY_RUN || 'true' }}
+  AI_AUTOMATION_STAGE: ${{ vars.AI_AUTOMATION_STAGE || 'readonly' }}
+  AI_AUTOMATION_MODEL: ${{ vars.AI_AUTOMATION_MODEL }}
+  AI_MAX_AGENT_CALLS: ${{ vars.AI_MAX_AGENT_CALLS || '3' }}
+  AI_DAILY_MAX_AGENT_CALLS: ${{ vars.AI_DAILY_MAX_AGENT_CALLS || '1' }}
+  AI_WEEKLY_MAX_AGENT_CALLS: ${{ vars.AI_WEEKLY_MAX_AGENT_CALLS || '3' }}
+  AI_AGENT_TIMEOUT_MINUTES: ${{ vars.AI_AGENT_TIMEOUT_MINUTES || '5' }}
+  AI_AUTOMATION_REPOSITORY: ${{ github.repository }}
+  AI_MAX_ISSUES: ${{ vars.AI_MAX_ISSUES || '3' }}
+  AI_MAX_REPAIRS: ${{ vars.AI_MAX_REPAIRS || '2' }}
+  AI_MAX_PRS: ${{ vars.AI_MAX_PRS || '2' }}
+  AI_MAX_RETRIES: ${{ vars.AI_MAX_RETRIES || '2' }}
+  PYTHONUNBUFFERED: '1'
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.gate.outputs.due }}
+      dry_run: ${{ steps.gate.outputs.dry_run }}
+      stage: ${{ steps.gate.outputs.stage }}
+      key_available: ${{ steps.gate.outputs.key_available }}
+      base_sha: ${{ steps.base.outputs.sha }}
+      agent_timeout_minutes: ${{ steps.gate.outputs.agent_timeout_minutes }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        persist-credentials: false
+    - id: base
+      run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    - id: gate
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PIPELINE_MODE: ${{ inputs.mode }}
+        CODEX_KEY: ${{ secrets.OPENAI_API_KEY }}
+      shell: bash
+      run: |
+        python - <<'PYCODE'
+        import os
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        mode = os.environ['PIPELINE_MODE']
+        stage = os.environ['AI_AUTOMATION_STAGE']
+        if mode not in ('daily', 'weekly') or stage not in ('readonly', 'issues', 'repairs', 'features'):
+            raise SystemExit('Invalid mode or stage')
+        now = datetime.now(ZoneInfo('America/Indiana/Indianapolis'))
+        enabled = os.environ['AI_AUTOMATION_ENABLED'].lower() == 'true'
+        manual = os.environ['EVENT_NAME'] == 'workflow_dispatch'
+        due = manual or (enabled and (now.hour == 8 if mode == 'daily' else now.weekday() == 6 and now.hour == 10))
+        calls = int(os.environ['AI_MAX_AGENT_CALLS'])
+        minutes = int(os.environ['AI_AGENT_TIMEOUT_MINUTES'])
+        if calls < 0 or not 1 <= minutes <= 15:
+            raise SystemExit('Calls must be nonnegative; timeout 1..15 minutes')
+        dry = not enabled or os.environ['AI_AUTOMATION_DRY_RUN'].lower() != 'false'
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            for key, value in {'due': due, 'dry_run': dry, 'stage': stage,
+                               'key_available': bool(os.environ.get('CODEX_KEY')),
+                               'agent_timeout_minutes': minutes}.items():
+                out.write(f'{key}={str(value).lower() if isinstance(value, bool) else value}\n')
+        PYCODE
+  checks:
+    needs: gate
+    if: needs.gate.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r requirements.txt -r automation/security-requirements.txt
+    - name: Restore durable run state and synchronize repository context
+      env:
+        GH_TOKEN: ${{ github.token }}
+        AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+      run: |
+        python -m automation.orchestrator restore --mode '${{ inputs.mode }}' --run-dir .ai-run
+        python -m automation.orchestrator prepare --mode '${{ inputs.mode }}' --output .ai-run
+    - name: Run deterministic tests and security checks (no AI)
+      run: python -m automation.budget checks --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - name: Decide whether a new paid task is justified
+      id: decide
+      env:
+        AI_KEY_AVAILABLE: ${{ needs.gate.outputs.key_available }}
+        AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+        AI_MANUAL_ALLOW_PAID: ${{ inputs.allow_paid_ai }}
+        AI_FORCE_RETRY: ${{ inputs.force_ai }}
+      run: python -m automation.budget decide --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - name: Persist budget reservation before any paid call
+      uses: actions/upload-artifact@v4
+      with:
+        name: ai-budget-reservation
+        path: .ai-run/state.json
+        include-hidden-files: true
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ai-context
+        path: .ai-run/
+        include-hidden-files: true
+        retention-days: 30
+    outputs:
+      run_ai: ${{ steps.decide.outputs.run_ai }}
+      role: ${{ steps.decide.outputs.role }}
+      allow_implementation: ${{ steps.decide.outputs.allow_implementation }}
+  analyze:
+    needs:
+    - gate
+    - checks
+    if: needs.checks.outputs.run_ai == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: pip
+    - run: python -m pip install -r requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: ai-context
+        path: .ai-run
+    - name: Block paid job reruns
+      run: |
+        if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then
+          echo "::error::Paid job reruns are disabled. Start a new run with explicit paid-AI consent and force_ai if needed."
+          exit 1
+        fi
+    - name: One bounded triage or feature-planning call
+      uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
+      timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
+      with:
+        openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+        permission-profile: :read-only
+        safety-strategy: drop-sudo
+        model: ${{ vars.AI_TRIAGE_MODEL || vars.AI_AUTOMATION_MODEL }}
+        effort: low
+        prompt-file: .ai-run/prompts/${{ needs.checks.outputs.role }}.md
+        output-schema-file: .ai-run/schema.json
+        output-file: .ai-run/outputs/${{ needs.checks.outputs.role }}.json
+    - name: Validate and redact output
+      id: sanitize
+      if: always()
+      run: python -m automation.orchestrator sanitize --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - name: Verify findings and choose at most one implementation
+      id: plan
+      env:
+        AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+      run: python -m automation.budget aggregate --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - uses: actions/upload-artifact@v4
+      if: always() && steps.sanitize.outcome == 'success'
+      with:
+        name: ai-plan
+        path: .ai-run/
+        include-hidden-files: true
+        retention-days: 30
+    outputs:
+      has_task: ${{ steps.plan.outputs.has_task }}
+      coding_role: ${{ steps.plan.outputs.coding_role }}
+  publish-issues:
+    needs:
+    - gate
+    - analyze
+    if: needs.gate.outputs.dry_run == 'false' && needs.gate.outputs.stage != 'readonly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: ai-plan
+        path: .ai-input
+    - name: Publish only validated non-sensitive confirmed findings
+      env:
+        GH_TOKEN: ${{ github.token }}
+        AI_AUTOMATION_DRY_RUN: 'false'
+      run: |
+        python -m automation.orchestrator publish-issues --mode '${{ inputs.mode }}' --run-dir .ai-input
+    - name: Preserve issue checkpoints even after interrupted publication
+      if: always()
+      run: |
+        if [ -f .ai-input/state.json ]; then cp .ai-input/state.json .ai-input/issue-state.json; fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        include-hidden-files: true
+        name: ai-issue-results
+        path: |
+          .ai-input/issue-results.json
+          .ai-input/issue-state.json
+        retention-days: 30
+  implement:
+    needs:
+    - gate
+    - analyze
+    - publish-issues
+    if: always() && !cancelled() && needs.analyze.result == 'success' && needs.analyze.outputs.has_task == 'true' && (needs.publish-issues.result
+      == 'success' || needs.publish-issues.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: ai-plan
+        path: .ai-run
+    - uses: actions/download-artifact@v4
+      if: needs.publish-issues.result == 'success'
+      with:
+        name: ai-issue-results
+        path: .ai-run
+    - name: Bind the selected task to a deduplicated published Issue
+      env:
+        AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+      run: python -m automation.orchestrator bind-issues --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - env:
+        ROLE: ${{ needs.analyze.outputs.coding_role }}
+      run: python -m automation.orchestrator agent-prompt --mode '${{ inputs.mode }}' --run-dir .ai-run --role "$ROLE"
+    - name: Block paid job reruns
+      run: |
+        if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then
+          echo "::error::Paid job reruns are disabled. Start a new run with explicit paid-AI consent and force_ai if needed."
+          exit 1
+        fi
+    - name: Execute the selected coding role without GitHub write credentials
+      uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
+      timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
+      with:
+        openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+        permission-profile: :workspace
+        safety-strategy: drop-sudo
+        model: ${{ vars.AI_CODING_MODEL || vars.AI_AUTOMATION_MODEL }}
+        effort: low
+        prompt-file: .ai-run/prompts/${{ needs.analyze.outputs.coding_role }}.md
+        output-schema-file: .ai-run/schema.json
+        output-file: .ai-run/outputs/${{ needs.analyze.outputs.coding_role }}.json
+    - name: Reject control-plane edits and discard agent-modified run metadata
+      env:
+        ROLE: ${{ needs.analyze.outputs.coding_role }}
+      run: |
+        git diff --exit-code -- automation .github 'agents/*.md'
+        test -z "$(git ls-files --others --exclude-standard -- automation .github 'agents/*.md')"
+        python - <<'PY'
+        import os, shutil
+        from pathlib import Path
+        role = os.environ['ROLE']
+        if role not in ('debugging-agent', 'feature-developer'):
+            raise SystemExit('Invalid implementation role')
+        folder = Path('.ai-run')
+        output = folder / 'outputs' / (role + '.json')
+        if folder.is_symlink() or output.is_symlink() or output.stat().st_size > 2_000_000:
+            raise SystemExit('Invalid or oversized implementation output')
+        # Only inert JSON crosses this boundary, never model-modified task metadata.
+        Path(os.environ['RUNNER_TEMP'], 'ai-implementation-output.json').write_bytes(output.read_bytes())
+        shutil.rmtree(folder)
+        PY
+    - name: Restore the trusted task and evidence from the planning job
+      uses: actions/download-artifact@v4
+      with:
+        name: ai-plan
+        path: .ai-run
+    - uses: actions/download-artifact@v4
+      if: needs.publish-issues.result == 'success'
+      with:
+        name: ai-issue-results
+        path: .ai-run
+    - name: Rebind trusted issue metadata and restore only the implementation response
+      env:
+        ROLE: ${{ needs.analyze.outputs.coding_role }}
+        AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+      run: |
+        python -m automation.orchestrator bind-issues --mode '${{ inputs.mode }}' --run-dir .ai-run
+        python - <<'PY'
+        import os
+        from pathlib import Path
+        role = os.environ['ROLE']
+        if role not in ('debugging-agent', 'feature-developer'):
+            raise SystemExit('Invalid implementation role')
+        Path('.ai-run/outputs', role + '.json').write_bytes(Path(os.environ['RUNNER_TEMP'], 'ai-implementation-output.json').read_bytes())
+        PY
+    - name: Capture bounded source changes using restored trusted metadata
+      run: |
+        python -m automation.orchestrator sanitize --mode '${{ inputs.mode }}' --run-dir .ai-run
+        python -m automation.orchestrator capture-patch --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - uses: actions/upload-artifact@v4
+      with:
+        include-hidden-files: true
+        name: ai-change
+        path: .ai-run/
+        retention-days: 30
+  qa:
+    needs:
+    - gate
+    - implement
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      publish_pr: ${{ steps.finalize.outputs.publish_pr }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: ai-change
+        path: .ai-run
+    - name: Reconstruct and validate the bounded patch
+      run: |
+        python -m automation.orchestrator apply-patch --mode '${{ inputs.mode }}' --run-dir .ai-run
+        python -m automation.orchestrator agent-prompt --mode '${{ inputs.mode }}' --run-dir .ai-run --role qa-reviewer
+    - name: Block paid job reruns
+      run: |
+        if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then
+          echo "::error::Paid job reruns are disabled. Start a new run with explicit paid-AI consent and force_ai if needed."
+          exit 1
+        fi
+    - name: Independent QA review pass
+      uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
+      timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
+      with:
+        openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+        permission-profile: :read-only
+        safety-strategy: drop-sudo
+        model: ${{ vars.AI_REVIEW_MODEL || vars.AI_AUTOMATION_MODEL }}
+        effort: low
+        prompt-file: .ai-run/prompts/qa-reviewer.md
+        output-schema-file: .ai-run/schema.json
+        output-file: .ai-run/outputs/qa-reviewer.json
+    - name: Run required checks on the reviewed patch
+      run: python -m automation.orchestrator qa-check --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - name: Redact and validate QA output before any artifact upload
+      id: qa_sanitize
+      if: always()
+      run: python -m automation.orchestrator sanitize --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - name: Verify QA evidence and record the exact reviewed digest
+      id: finalize
+      run: python -m automation.orchestrator finalize --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - uses: actions/upload-artifact@v4
+      if: always() && steps.qa_sanitize.outcome == 'success'
+      with:
+        include-hidden-files: true
+        name: ai-approved
+        path: .ai-run/
+        retention-days: 30
+  publish-prs:
+    needs:
+    - gate
+    - qa
+    if: needs.qa.outputs.publish_pr == 'true' && needs.gate.outputs.dry_run == 'false' && (needs.gate.outputs.stage == 'repairs'
+      || needs.gate.outputs.stage == 'features')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: ai-approved
+        path: .ai-input
+    - name: Publish via GitHub Git-data and PR APIs; never execute artifact code
+      env:
+        GH_TOKEN: ${{ github.token }}
+        AI_AUTOMATION_DRY_RUN: 'false'
+      run: |
+        python -m automation.orchestrator publish-prs --mode '${{ inputs.mode }}' --run-dir .ai-input
+    - name: Preserve PR checkpoints even after interrupted publication
+      if: always()
+      run: |
+        if [ -f .ai-input/state.json ]; then cp .ai-input/state.json .ai-input/pr-state.json; fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        include-hidden-files: true
+        name: ai-pr-results
+        path: |
+          .ai-input/pr-results.json
+          .ai-input/pr-state.json
+        retention-days: 30
+  report:
+    needs:
+    - gate
+    - checks
+    - analyze
+    - publish-issues
+    - implement
+    - qa
+    - publish-prs
+    if: always() && needs.gate.outputs.due == 'true' && needs.checks.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: ai-context
+        path: .ai-run
+    - uses: actions/download-artifact@v4
+      if: needs.analyze.result == 'success' || needs.analyze.result == 'failure'
+      with:
+        name: ai-plan
+        path: .ai-run
+      continue-on-error: true
+    - uses: actions/download-artifact@v4
+      if: needs.qa.result == 'success' || needs.qa.result == 'failure'
+      continue-on-error: true
+      with:
+        name: ai-approved
+        path: .ai-run
+    - uses: actions/download-artifact@v4
+      if: always() && (needs.publish-issues.result != 'skipped' || needs.publish-prs.result != 'skipped')
+      continue-on-error: true
+      with:
+        pattern: ai-*-results
+        path: .ai-run
+        merge-multiple: true
+    - name: Write reports without an AI call
+      if: always()
+      env:
+        WORKFLOW_JOB_RESULTS: ${{ toJSON(needs) }}
+        AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+      run: |
+        python -m automation.orchestrator sanitize --mode '${{ inputs.mode }}' --run-dir .ai-run
+        python -m automation.budget report --mode '${{ inputs.mode }}' --run-dir .ai-run
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        include-hidden-files: true
+        name: ai-reports
+        path: |
+          .ai-run/*report.md
+          .ai-run/report.json
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        include-hidden-files: true
+        name: ai-state
+        path: .ai-run/state.json
+        retention-days: 90

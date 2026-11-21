@@ -25,7 +25,7 @@ class Config:
     max_retries: int = 2
     max_agent_seconds: int = 600
     max_run_seconds: int = 3600
-    max_agent_calls: int = 12
+    max_agent_calls: int = 3
     max_output_tokens: int = 16000
     model: str = ''
 
