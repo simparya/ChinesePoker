@@ -3,7 +3,8 @@ import json
 import os
 from pathlib import Path
 import signal
-import subprocess
+# Reviewed controller-owned argv execution; no shell or publisher credentials.
+import subprocess  # nosec B404
 
 
 def isolated_environment(source=None):
@@ -34,7 +35,8 @@ class CodexRunner:
             command += ['--model', self.model]
         command += ['-']
         self.calls += 1
-        process = subprocess.Popen(command, cwd=workspace, env=isolated_environment(),
+        # Trusted CLI executable and argument vector; isolated credentials, sandbox and timeout.
+        process = subprocess.Popen(command, cwd=workspace, env=isolated_environment(),  # nosec B603
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True, start_new_session=True)
         try:

@@ -1,7 +1,8 @@
 """Replay only narrowly allowlisted reproduction commands outside the AI runtime."""
 import hashlib
 from pathlib import Path
-import subprocess
+# Reviewed controller-owned argv execution; no shell or publisher credentials.
+import subprocess  # nosec B404
 import os
 import signal
 import sys
@@ -34,7 +35,8 @@ def execute_test(command, root, timeout=180):
     environment = isolated_environment()
     environment.pop('OPENAI_API_KEY', None)
     try:
-        process = subprocess.Popen(safe, cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        # safe_pytest validates existing relative test targets; no shell, API key or write token.
+        process = subprocess.Popen(safe, cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)  # nosec B603
         stdout, stderr = process.communicate(timeout=timeout)
         return {'command': command, 'returncode': process.returncode, 'output': (stdout + stderr)[-16000:]}
     except subprocess.TimeoutExpired:

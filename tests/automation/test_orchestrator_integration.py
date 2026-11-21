@@ -63,7 +63,7 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
         assert request.get_header('Authorization') == 'Bearer synthetic-read-credential'
         return Response(buffer.getvalue())
     monkeypatch.setattr(orchestrator, 'client', lambda **kwargs: API())
-    monkeypatch.setattr(urllib.request, 'urlopen', download)
+    monkeypatch.setattr('automation.safe_http.open_artifact', download)
     monkeypatch.setenv('GH_TOKEN_READ', 'synthetic-read-credential')
     for key in ('GH_TOKEN', 'GITHUB_TOKEN'):
         monkeypatch.delenv(key, raising=False)
@@ -104,7 +104,7 @@ def test_restore_ignores_state_artifacts_from_untrusted_branch(tmp_path, monkeyp
                     'path': '.github/workflows/ai-daily-maintenance.yml',
                     'head_repository': {'full_name': 'simparya/ChinesePoker'}}
     monkeypatch.setattr(orchestrator, 'client', lambda **kwargs: API())
-    monkeypatch.setattr(urllib.request, 'urlopen', lambda *args, **kwargs: pytest.fail('Untrusted artifact downloaded'))
+    monkeypatch.setattr('automation.safe_http.open_artifact', lambda *args, **kwargs: pytest.fail('Untrusted artifact downloaded'))
     run = tmp_path / 'run'
     orchestrator.restore(run)
     assert StateManager(run / 'state.json').state['tasks'] == {}

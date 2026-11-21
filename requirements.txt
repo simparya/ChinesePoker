@@ -3,3 +3,4 @@ scikit-learn>=1.4,<2
 pytest>=8,<10
 matplotlib>=3.8,<4
 -r public_web/requirements.txt
+-r automation/requirements.txt

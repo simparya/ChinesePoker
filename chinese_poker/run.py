@@ -39,7 +39,8 @@ def main():
     data, artifacts = args.output / 'data', args.output / 'artifacts'
     data.mkdir(parents=True, exist_ok=True)
     artifacts.mkdir(parents=True, exist_ok=True)
-    train_rng = random.Random(args.seed)
+    # Seeded simulation RNG for reproducible experiments, not security tokens.
+    train_rng = random.Random(args.seed)  # nosec B311
     examples, training, seen = [], [], set()
     for i in range(args.train):
         while True:
@@ -57,9 +58,12 @@ def main():
                'counts': [[[label, value, count] for (label, value), count in sorted(column.items())]
                           for column in model.counts]}
     (artifacts / 'model.json').write_text(json.dumps(payload, indent=2) + '\n')
-    deal_rng = random.Random(args.seed + 1)
-    policy_rngs = [random.Random(args.seed + 10 + i) for i in range(4)]
-    reference_rng = random.Random(args.seed + 4)
+    # Seeded simulation RNG for reproducible experiments, not security tokens.
+    deal_rng = random.Random(args.seed + 1)  # nosec B311
+    # Seeded simulation RNG for reproducible experiments, not security tokens.
+    policy_rngs = [random.Random(args.seed + 10 + i) for i in range(4)]  # nosec B311
+    # Seeded simulation RNG for reproducible experiments, not security tokens.
+    reference_rng = random.Random(args.seed + 4)  # nosec B311
     results, tests = [], []
     for match in range(args.matches):
         while True:

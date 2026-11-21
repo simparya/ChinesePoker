@@ -4,7 +4,8 @@ import re
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from .safe_http import open_api
 
 
 class GitHubError(RuntimeError):
@@ -16,7 +17,7 @@ class GitHubError(RuntimeError):
 def _transport(method, url, headers, body, timeout):
     request = Request(url, data=body, headers=headers, method=method)
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with open_api(request, timeout=timeout) as response:
             return response.status, dict(response.headers), response.read()
     except HTTPError as error:
         return error.code, dict(error.headers), error.read()

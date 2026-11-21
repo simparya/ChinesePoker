@@ -7,11 +7,13 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
+# Reviewed controller-owned argv execution; no shell or publisher credentials.
+import subprocess  # nosec B404
 import sys
 import zipfile
 from zoneinfo import ZoneInfo
 from .config import Config
+from .process_paths import git_executable
 from .daily_pipeline import reproduce_findings, execute_test
 from .state_manager import StateManager
 from .validation import validate_agent_output, patch_digest, validate_manifest, SECRET_PATTERN
@@ -34,7 +36,8 @@ def read(path, default=None):
 
 
 def git(*args):
-    return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+    # Resolved Git executable with controller-defined read-only arguments.
+    return subprocess.check_output([git_executable(), *args], cwd=ROOT, text=True).strip()  # nosec B603
 
 
 def outputs(**values):
@@ -427,12 +430,13 @@ def restore(run_dir):
                 continue
             # Download only via configured GitHub API, no arbitrary URL from artifact content.
             import urllib.request
+            from .safe_http import open_artifact
             url = f'https://api.github.com/repos/{Config.from_env().repository}/actions/artifacts/{int(artifact["id"])}/zip'
             headers = {'Accept': 'application/vnd.github+json'}
             token = os.environ.get('GH_TOKEN_READ') or os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
             if token:
                 headers['Authorization'] = 'Bearer ' + token
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+            with open_artifact(urllib.request.Request(url, headers=headers), timeout=30) as response:
                 data = response.read(2000001)
             if len(data) > 2000000:
                 raise ValueError('State archive exceeds budget')
