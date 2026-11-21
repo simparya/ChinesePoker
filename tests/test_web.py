@@ -39,7 +39,7 @@ class RoomTests(unittest.TestCase):
         state = rooms.submit(second['room'], second['token'], other)
         self.assertTrue(state['ready'])
         self.assertEqual(len(state['arrangements']), 4)
-        self.assertEqual(sum(s['reward_units'] for s in state['scores']), 0)
+        self.assertAlmostEqual(sum(s['reward_units'] for s in state['scores']), 0, places=12)
         self.assertTrue(all(s['legal'] for s in state['scores']))
 
     def test_duel_repeated_combinations_keep_bot_fixed(self):

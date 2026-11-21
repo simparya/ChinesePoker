@@ -1,0 +1,23 @@
+name: Daily AI maintenance
+on:
+  schedule:
+    - cron: '0 12,13 * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ai-engineering-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  engineering:
+    # A permission ceiling for the reusable workflow; each executing job below
+    # it explicitly narrows its own token. No AI action runs in this caller job.
+    permissions:
+      contents: write
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/ai-engineering.yml
+    with:
+      mode: daily
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

@@ -1,0 +1,23 @@
+name: Feature proposal
+description: Propose a scoped improvement with explicit acceptance criteria.
+title: '[Feature] '
+labels: [enhancement, needs-human-review]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and user benefit
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Proposed design, implementation tasks, and risks
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria and validation
+    validations:
+      required: true

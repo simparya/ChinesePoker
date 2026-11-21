@@ -1,0 +1,41 @@
+name: Confirmed bug
+description: Report a reproducible defect; keep security details private.
+title: '[Bug] '
+labels: [bug, needs-human-review]
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials or sensitive vulnerability details. Use the repository's private security reporting channel for security concerns.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description and affected components
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Exact commands or steps, expected behavior, and observed behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Include the failing test name and sanitized logs.
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: [Critical, High, Medium, Low]
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Suggested fix and acceptance criteria
+    validations:
+      required: true
