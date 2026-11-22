@@ -1,0 +1,212 @@
+'use strict';
+// Run the shipped page's real handlers without a browser, network or packages.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const page = fs.readFileSync(path.join(__dirname, '../../public_web/index.html'), 'utf8');
+
+class Element {
+  constructor(tag = 'div') {
+    this.tagName = tag.toUpperCase(); this.children = []; this.attributes = {};
+    this.disabled = false; this.hidden = false; this.value = 'Medium';
+    this.className = ''; this.textContent = ''; this.innerHTML = '';
+    this.classList = {add: name => { this.className += ` ${name}`; }};
+  }
+  append(...items) { this.children.push(...items); }
+  replaceChildren(...items) { this.children = items; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  scrollIntoView() {}
+  click() { if (!this.disabled && this.onclick) return this.onclick(); }
+}
+
+function dealt(offset = 0) {
+  // Identical faces in distinct physical decks must survive all history actions.
+  const ids = [0, 52, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(id => id + offset);
+  const cards = ids.map(id => ({id, label: `${'23456789TJQKA'[Math.floor(id % 52 / 4)]}${'cdhs'[id % 4]}-${id < 52 ? 'A' : 'B'}`}));
+  return {token: `round-${offset}`, difficulty: 'Medium', rows: [cards.slice(0, 3), cards.slice(3, 8), cards.slice(8)]};
+}
+
+function harness() {
+  const elements = Object.fromEntries([...page.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(match => {
+    const element = new Element();
+    element.disabled = /\bdisabled\b/.test(match[0]);
+    element.hidden = /\bhidden\b/.test(match[0]);
+    return [match[1], element];
+  }));
+  assert.ok(elements.undo, 'Undo control must exist in the shipped page');
+  assert.ok(elements.reset, 'Reset control must exist in the shipped page');
+  const queue = [], calls = [];
+  let confirmation = true;
+  const context = vm.createContext({
+    document: {
+      getElementById: id => { assert.ok(elements[id], `Missing element ${id}`); return elements[id]; },
+      createElement: tag => new Element(tag),
+    },
+    confirm: () => confirmation,
+    fetch: async (url, options) => {
+      calls.push({url, body: JSON.parse(options.body)});
+      assert.ok(queue.length, 'Unexpected network request');
+      const next = queue.shift();
+      return typeof next === 'function' ? next() : next;
+    },
+    console,
+  });
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  vm.runInContext(script, context, {filename: 'public_web/index.html'});
+  const reply = (data, ok = true) => queue.push({ok, json: async () => data});
+  return {
+    elements, calls, reply, queue,
+    confirm(value) { confirmation = value; },
+    async deal(data = dealt()) { reply(data); await elements.deal.click(); },
+    card(row, index) { return elements.rows.children[row * 2 + 1].children[index]; },
+    ids() { return [0, 1, 2].map(row => elements.rows.children[row * 2 + 1].children.map(card => card.attributes['aria-label'])); },
+    swap(a = [0, 0], b = [1, 0]) { this.card(...a).click(); this.card(...b).click(); },
+  };
+}
+
+function revealed() {
+  const player = name => ({name, categories: ['high card', 'pair', 'trips'], rows: dealt().rows});
+  return {score: {comparisons: [[true, false, true]], ties: [[false, false, false]], dealer_wins: 2},
+    players: [player('AI dealer'), player('You')]};
+}
+
+test('history controls start disabled and a fresh deal has no history', async () => {
+  const h = harness();
+  assert.equal(h.elements.undo.disabled, true);
+  assert.equal(h.elements.reset.disabled, true);
+  await h.deal();
+  assert.equal(h.elements.undo.disabled, true);
+  assert.equal(h.elements.reset.disabled, true);
+});
+
+test('undo restores cross-row and within-row swaps in reverse order', async () => {
+  const h = harness(); await h.deal();
+  const original = h.ids();
+  h.swap(); const first = h.ids();
+  assert.notDeepEqual(first, original);
+  h.swap([1, 1], [1, 2]);
+  assert.notDeepEqual(h.ids(), first);
+  h.elements.undo.click(); assert.deepEqual(h.ids(), first);
+  h.elements.undo.click(); assert.deepEqual(h.ids(), original);
+  assert.equal(h.elements.undo.disabled, true);
+  assert.equal(h.elements.reset.disabled, true);
+  assert.equal(h.calls.length, 1, 'Local arrangement controls never send a request');
+});
+
+test('same-card selection does not create an undo step and clears selection', async () => {
+  const h = harness(); await h.deal(); const original = h.ids();
+  h.card(0, 0).click(); h.card(0, 0).click();
+  assert.deepEqual(h.ids(), original);
+  assert.equal(h.elements.undo.disabled, true);
+  assert.ok(!h.card(0, 0).className.includes('selected'));
+});
+
+test('physical copies are distinguished and submission receives restored IDs', async () => {
+  const h = harness(); await h.deal();
+  const original = h.ids();
+  h.swap([0, 0], [0, 1]);
+  assert.notDeepEqual(h.ids(), original, 'A/B copies of the same face are separate cards');
+  assert.equal(h.elements.reset.disabled, false);
+  h.elements.undo.click();
+  h.reply({error: 'Keep arranging'}, false); await h.elements.submit.click();
+  assert.deepEqual(h.calls[1].body.rows, dealt().rows.map(row => row.map(card => card.id)));
+  assert.equal(h.calls[1].body.token, 'round-0');
+});
+
+test('reset restores the dealt layout and can itself be undone', async () => {
+  const h = harness(); await h.deal(); const original = h.ids();
+  h.swap(); h.swap([1, 1], [2, 1]); const changed = h.ids();
+  h.card(0, 2).click(); h.elements.reset.click();
+  assert.deepEqual(h.ids(), original);
+  assert.equal(h.elements.reset.disabled, true);
+  assert.equal(h.elements.undo.disabled, false);
+  assert.ok(!h.card(0, 2).className.includes('selected'));
+  h.elements.reset.click(); // Disabled reset must not add a no-op snapshot.
+  h.elements.undo.click(); assert.deepEqual(h.ids(), changed);
+  h.elements.undo.click(); h.elements.undo.click();
+  assert.deepEqual(h.ids(), original);
+  assert.equal(h.elements.undo.disabled, true);
+});
+
+test('new rounds clear history and replace the reset target', async () => {
+  const h = harness(); await h.deal(); h.swap();
+  await h.deal(dealt(13)); const second = h.ids();
+  assert.equal(h.elements.undo.disabled, true);
+  assert.equal(h.elements.reset.disabled, true);
+  h.swap(); h.elements.reset.click(); assert.deepEqual(h.ids(), second);
+  h.elements.undo.click(); assert.notDeepEqual(h.ids(), second);
+});
+
+test('cancelled and failed new deals retain the old layout and history', async () => {
+  const h = harness(); await h.deal(); const original = h.ids(); h.swap(); const changed = h.ids();
+  h.confirm(false); await h.elements.deal.click();
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.ids(), changed);
+  h.confirm(true); h.reply({error: 'Try again'}, false); await h.elements.deal.click();
+  assert.deepEqual(h.ids(), changed);
+  assert.equal(h.elements.undo.disabled, false);
+  h.elements.undo.click(); assert.deepEqual(h.ids(), original);
+});
+
+test('pending requests lock arrangement controls and failed submission restores them', async () => {
+  const h = harness(); await h.deal(); h.swap(); const changed = h.ids();
+  let finish;
+  h.queue.push(() => new Promise(resolve => { finish = resolve; }));
+  const pending = h.elements.submit.click();
+  assert.equal(h.elements.undo.disabled, true);
+  assert.equal(h.elements.reset.disabled, true);
+  h.elements.undo.click(); h.elements.reset.click(); h.swap();
+  assert.deepEqual(h.ids(), changed);
+  finish({ok: false, json: async () => ({error: 'Arrangement is invalid'})});
+  await pending;
+  assert.equal(h.elements.undo.disabled, false);
+  assert.equal(h.elements.reset.disabled, false);
+  h.elements.undo.click(); assert.equal(h.elements.undo.disabled, true);
+});
+
+test('successful reveal disables history controls and freezes player cards', async () => {
+  const h = harness(); await h.deal(); h.swap(); const changed = h.ids();
+  h.reply(revealed()); await h.elements.submit.click();
+  assert.equal(h.elements.submit.hidden, true);
+  assert.equal(h.elements.undo.disabled, true);
+  assert.equal(h.elements.reset.disabled, true);
+  h.elements.undo.click(); h.elements.reset.click(); h.swap();
+  assert.deepEqual(h.ids(), changed);
+  assert.equal(h.calls.length, 2);
+});
+
+test('history is bounded to the last 100 edits without corrupting card identities', async () => {
+  const h = harness(); await h.deal(); const original = h.ids();
+  for (let i = 0; i < 101; i++) h.swap();
+  const afterFirst = h.ids();
+  for (let i = 0; i < 100; i++) { assert.equal(h.elements.undo.disabled, false); h.elements.undo.click(); }
+  assert.equal(h.elements.undo.disabled, true);
+  assert.deepEqual(h.ids(), afterFirst);
+  assert.notDeepEqual(h.ids(), original);
+  h.elements.reset.click(); assert.deepEqual(h.ids(), original);
+});
+
+
+test('swapping after a reset never mutates the original reset target', async () => {
+  const h = harness(); await h.deal(); const original = h.ids();
+  h.swap(); h.elements.reset.click();
+  h.swap([0, 1], [2, 3]); h.elements.reset.click();
+  assert.deepEqual(h.ids(), original);
+});
+
+test('stale event handlers cannot change a pending or revealed layout', async () => {
+  const h = harness(); await h.deal(); h.swap(); const changed = h.ids();
+  const staleCardHandler = h.card(0, 1).onclick;
+  const otherStaleCardHandler = h.card(2, 2).onclick;
+  let finish; h.queue.push(() => new Promise(resolve => { finish = resolve; }));
+  const pending = h.elements.submit.click();
+  h.elements.undo.onclick(); h.elements.reset.onclick(); staleCardHandler();
+  assert.deepEqual(h.ids(), changed);
+  finish({ok: true, json: async () => revealed()}); await pending;
+  h.elements.undo.onclick(); h.elements.reset.onclick();
+  staleCardHandler(); otherStaleCardHandler();
+  assert.deepEqual(h.ids(), changed);
+  assert.ok(!h.card(0, 1).className.includes('selected'));
+});
