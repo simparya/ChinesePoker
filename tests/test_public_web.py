@@ -14,7 +14,10 @@ def test_public_round(client, difficulty):
     response = client.post('/api/new', json={'difficulty': difficulty})
     assert response.status_code == 200
     game = response.get_json()
-    assert set(game) == {'token', 'rows', 'difficulty'}
+    assert set(game) == {'token', 'rows', 'difficulty', 'rules'}
+    from game.hand_ranking import load_rules
+    from public_web.server import ROOT
+    assert game['rules'] == load_rules(ROOT / 'config/rules.yaml').metadata()
     rows = [[c['id'] for c in row] for row in game['rows']]
     assert list(map(len, rows)) == [3, 5, 5]
     result = client.post('/api/submit', json={'token': game['token'], 'rows': rows})

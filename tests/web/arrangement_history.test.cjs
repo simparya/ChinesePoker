@@ -25,7 +25,7 @@ function dealt(offset = 0) {
   // Identical faces in distinct physical decks must survive all history actions.
   const ids = [0, 52, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(id => id + offset);
   const cards = ids.map(id => ({id, label: `${'23456789TJQKA'[Math.floor(id % 52 / 4)]}${'cdhs'[id % 4]}-${id < 52 ? 'A' : 'B'}`}));
-  return {token: `round-${offset}`, difficulty: 'Medium', rows: [cards.slice(0, 3), cards.slice(3, 8), cards.slice(8)]};
+  return {token: `round-${offset}`, difficulty: 'Medium', rules: {five_of_a_kind: 'highest', duplicate_faces: 'allow', equal_rows_legal: true}, rows: [cards.slice(0, 3), cards.slice(3, 8), cards.slice(8)]};
 }
 
 function harness() {
@@ -209,4 +209,31 @@ test('stale event handlers cannot change a pending or revealed layout', async ()
   staleCardHandler(); otherStaleCardHandler();
   assert.deepEqual(h.ids(), changed);
   assert.ok(!h.card(0, 1).className.includes('selected'));
+});
+
+
+test('live categories change with swaps and are restored by undo and reset', async () => {
+  const h = harness(); await h.deal();
+  const titles = () => [0, 1, 2].map(i => h.elements.rows.children[i * 2].textContent);
+  const initial = titles();
+  assert.match(initial[0], /Front.*trips/);
+  assert.match(initial[1], /Middle.*quads/);
+  assert.match(initial[2], /Back.*quads/);
+  h.swap([0, 2], [2, 4]);
+  assert.match(titles()[0], /Front.*pair/);
+  h.elements.undo.click(); assert.deepEqual(titles(), initial);
+  h.swap([0, 2], [2, 4]); h.elements.reset.click(); assert.deepEqual(titles(), initial);
+  h.elements.undo.click(); assert.match(titles()[0], /Front.*pair/);
+  assert.equal(h.calls.length, 1, 'Categories use only visible cards, without extra requests');
+  assert.equal(h.elements.results.hidden, true, 'Dealer cards remain unrevealed');
+});
+
+test('new deals replace category rules; missing rules do not guess a category', async () => {
+  const h = harness(); const game = dealt(); await h.deal(game);
+  const firstTitle = () => h.elements.rows.children[0].textContent;
+  assert.match(firstTitle(), /trips/);
+  game.rules.duplicate_faces = 'forbid_within_row'; await h.deal(game);
+  assert.match(firstTitle(), /forbidden/);
+  delete game.rules; await h.deal(game);
+  assert.match(firstTitle(), /category unavailable/);
 });

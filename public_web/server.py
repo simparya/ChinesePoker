@@ -63,7 +63,7 @@ def new():
     initial = arrange(hands[1], 'random', rules, rng)
     state = {'hands': hands, 'layouts': layouts, 'rules': rules.metadata(), 'difficulty': difficulty}
     token = cipher().encrypt(json.dumps(state).encode()).decode()
-    return jsonify(token=token, rows=cards(initial), difficulty=difficulty)
+    return jsonify(token=token, rows=cards(initial), difficulty=difficulty, rules=rules.metadata())
 
 @app.post('/api/submit')
 def submit():
