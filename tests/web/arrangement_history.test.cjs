@@ -232,7 +232,9 @@ test('new deals replace category rules; missing rules do not guess a category', 
   const h = harness(); const game = dealt(); await h.deal(game);
   const firstTitle = () => h.elements.rows.children[0].textContent;
   assert.match(firstTitle(), /trips/);
-  game.rules.duplicate_faces = 'forbid_within_row'; await h.deal(game);
+  const secondDeal = dealt();
+  secondDeal.rules.duplicate_faces = 'forbid_within_row';
+  await h.deal(secondDeal);
   assert.match(firstTitle(), /forbidden/);
   delete game.rules; await h.deal(game);
   assert.match(firstTitle(), /category unavailable/);
