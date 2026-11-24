@@ -404,3 +404,130 @@ def test_ordered_list_headings_cannot_complete_links_on_the_next_line(project, d
     text = f'{prefix}{marker} # [Guide]({destination}\n)'
     repo = repository(project, {'docs/new.md': text + '\n'})
     assert gov.documentation_errors(repo, repo.changes()) == []
+
+
+@pytest.mark.parametrize('length,passes', [(120, True), (121, False)])
+def test_pr_title_length_limit_is_inclusive(length, passes):
+    prefix = 'feat(ui)!: '
+    title = prefix + 'x' * (length - len(prefix))
+    assert (gov.lint_title(event(title)) == []) is passes
+
+
+def test_first_adoption_enforces_candidate_policy(project):
+    root, _, commit = project
+    base = commit({gov.POLICY: None})
+    policy = dict(POLICY, max_source_additions=1)
+    head = commit({gov.POLICY: json.dumps(policy), 'new.py': 'a = 1\nb = 2\n'})
+    repo = gov.Repository(root, base, head)
+
+    assert gov.load_policy(repo) == policy
+    result = gov.evaluate('codebase-growth-guardrails', repo, {})
+    assert not result['passed']
+    assert result['details']['max_source_additions'] == 2
+    assert len(result['errors']) == 1
+    assert result['errors'][0].startswith('max_source_additions:')
+
+
+def test_growth_counts_docs_and_deleted_lines_without_charging_source_additions():
+    changes = [gov.Change('docs/guide.md', 4, 0), gov.Change('old.py', 0, 2),
+               gov.Change('model.bin', 0, 0, binary=True)]
+    limits = dict(POLICY, max_changed_files=3, max_changed_lines=6,
+                  max_source_additions=1, max_file_bytes=8)
+    tree = {'model.bin': ('100644', 'blob', 'unused', 8)}
+
+    errors, counts = gov.growth_errors(changes, tree, limits)
+    assert errors == []
+    assert counts == {'max_changed_files': 3, 'max_changed_lines': 6,
+                      'max_source_additions': 0}
+
+    tree['model.bin'] = ('100644', 'blob', 'unused', 9)
+    errors, _ = gov.growth_errors(changes, tree, limits)
+    assert len(errors) == 1
+    assert errors[0].startswith('model.bin:')
+
+
+def test_repository_reads_committed_files_even_with_a_dirty_checkout(project):
+    repo = repository(project, {'app.py': 'value = 2\n'})
+    (repo.root / 'app.py').write_text('uncommitted content\n')
+    (repo.root / 'untracked.md').write_text('# Untracked\n')
+
+    assert repo.read('app.py') == 'value = 2\n'
+    assert repo.read('app.py', repo.base) == 'value = 1\n'
+    assert repo.changes() == [gov.Change('app.py', 1, 1)]
+
+
+@pytest.mark.parametrize('reference,passes', [(PIN, True), (PIN[:-1], False)])
+def test_external_reusable_workflow_requires_a_full_sha(project, reference, passes):
+    repo = repository(project, {
+        '.github/workflows/reuse.yaml': (
+            'on: [pull_request]\njobs:\n  test:\n'
+            f'    uses: org/repo/.github/workflows/shared.yml@{reference}\n'
+        ),
+    })
+
+    result = gov.evaluate('check-hash', repo, {})
+    assert result['passed'] is passes
+    if not passes:
+        assert len(result['errors']) == 1
+        assert result['errors'][0].startswith('.github/workflows/reuse.yaml:')
+
+
+def test_workflows_converted_from_tags_pass_the_pin_check(project):
+    names = ('ai-budget.yml', 'ai-engineering.yml', 'ai-pr-validation.yml', 'tests.yml')
+    repo = repository(project, {
+        f'.github/workflows/{name}': (ROOT / '.github/workflows' / name).read_text()
+        for name in names
+    })
+    assert gov.workflow_errors(repo) == []
+
+
+def test_docs_resolve_root_paths_and_ignore_unrelated_preexisting_broken_links(project):
+    root, _, commit = project
+    base = commit({'README.md': '[Old link](unrelated-missing.md)\n'})
+    head = commit({
+        'app.py': None,
+        'docs/new.md': '[Root link](/docs/Space%20Guide.md?view=1#intro)\n',
+        'docs/Space Guide.md': '# Guide\n',
+    })
+    repo = gov.Repository(root, base, head)
+
+    assert gov.documentation_errors(repo, repo.changes()) == []
+
+
+@pytest.mark.parametrize('scenario,expected_controller', [
+    ('established', 'base'),
+    ('first-adoption', 'candidate'),
+    ('manual', 'base'),
+])
+def test_workflow_runs_the_controller_from_the_expected_revision(
+    project, tmp_path, scenario, expected_controller,
+):
+    root, base, commit = project
+    controller = 'automation/governance.py'
+
+    def script(label):
+        return f'import json, sys\nprint(json.dumps([{label!r}, *sys.argv[1:]]))\n'
+
+    if scenario != 'first-adoption':
+        base = commit({controller: script('base')})
+    head = commit({controller: script('candidate')})
+    (root / controller).write_text(script('working tree'))
+    workflow = yaml.safe_load((ROOT / '.github/workflows/governance.yml').read_text())
+    policy_step = next(step for step in workflow['jobs']['policy']['steps']
+                       if 'POLICY_CHECK' in step.get('env', {}))
+    event_file = tmp_path / 'event.json'
+    event_file.write_text('{}')
+    env = dict(os.environ, HEAD_SHA=head, BASE_SHA='' if scenario == 'manual' else base,
+               POLICY_CHECK='changes', GITHUB_WORKSPACE=str(root),
+               GITHUB_EVENT_PATH=str(event_file), RUNNER_TEMP=str(tmp_path))
+
+    result = subprocess.run(
+        ['bash', '-c', policy_step['run']], cwd=root, env=env,
+        capture_output=True, text=True, timeout=10,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [
+        expected_controller, 'changes', '--repo', str(root), '--base', base,
+        '--head', head, '--event', str(event_file),
+    ]
