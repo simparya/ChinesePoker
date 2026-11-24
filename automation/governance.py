@@ -20,6 +20,10 @@ POLICY = '.github/governance.json'
 CONTROL = {'automation/governance.py', POLICY, '.github/workflows/governance.yml'}
 SHA = re.compile(r'[0-9a-f]{40}')
 TITLE = re.compile(r'(?:feat|fix|docs|test|ci|chore|refactor|perf|build|revert)(?:\([a-z0-9][a-z0-9_. /-]*\))?!?: [^\s].*')
+# ATX headings end at the line break, including inside quote or list markers.
+ATX_HEADING = re.compile(
+    r'^(?: {0,3}(?:>[\t ]?|(?:[-+*]|[0-9]{1,9}[.)])[\t ]+))* {0,3}#{1,6}(?=[\t ]|$)'
+)
 # An inline destination must be followed by a complete close, optionally after a title.
 LINK_TAIL = re.compile(r"""(?:\s*\)|\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*\))""")
 LIMITS = {'max_changed_files', 'max_changed_lines', 'max_source_additions', 'max_file_bytes'}
@@ -235,8 +239,11 @@ def markdown_targets(text):
             continue
         if fenced:
             continue
+        next_line = lines[line_index + 1] if line_index + 1 < len(lines) else ''
+        continuation = ''
+        if next_line and not (ATX_HEADING.match(line) or ATX_HEADING.match(next_line)):
+            continuation = '\n' + next_line
         line = re.sub(r'`[^`]*`', '', line)
-        continuation = '\n' + lines[line_index + 1] if line_index + 1 < len(lines) else ''
         for match in re.finditer(r'!?\[[^\]]*\]\(\s*', line):
             destination = line[match.end():]
             if destination.startswith('<'):

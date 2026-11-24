@@ -365,3 +365,21 @@ def test_inline_links_accept_one_line_ending_before_the_closing_tail(project, an
     assert list(gov.markdown_targets(text)) == [target]
     expected = [] if exists else ['docs/new.md: missing local link target: ' + target]
     assert gov.documentation_errors(repo, repo.changes()) == expected
+
+
+@pytest.mark.parametrize('destination', ['missing.md', '<missing.md>'])
+@pytest.mark.parametrize('heading', ['# ', '   ###### ', '> # ', '- # '])
+def test_atx_heading_links_cannot_close_in_the_next_block(project, destination, heading):
+    text = f'{heading}[Guide]({destination}\n)'
+    repo = repository(project, {'docs/new.md': text + '\n'})
+    assert list(gov.markdown_targets(text)) == []
+    assert gov.documentation_errors(repo, repo.changes()) == []
+
+
+@pytest.mark.parametrize('destination', ['missing.md', '<missing.md>'])
+def test_complete_atx_heading_links_are_still_checked(project, destination):
+    text = f'# [Guide]({destination})'
+    repo = repository(project, {'docs/new.md': text + '\n'})
+    assert gov.documentation_errors(repo, repo.changes()) == [
+        'docs/new.md: missing local link target: missing.md',
+    ]
