@@ -4,7 +4,7 @@ from functools import lru_cache
 from itertools import combinations
 import numpy as np
 from .cards import validate_cards
-from .hand_ranking import rank, Rules
+from .hand_ranking import rank, category, Rules
 
 
 @lru_cache(maxsize=1)
@@ -68,3 +68,48 @@ def valid(hand, rows, rules=Rules()):
         return min(f, m, b) >= 0 and (b >= m >= f if rules.equal_rows_legal else b > m > f)
     except (ValueError, TypeError):
         return False
+
+
+def layout_errors(hand, rows, rules=Rules()):
+    """Explain fouls using only the supplied hand and the authoritative row ranks."""
+    names = ('Front', 'Middle', 'Back')
+    try:
+        hand = validate_cards(hand, 13)
+    except (ValueError, TypeError):
+        return ['The dealt hand must contain 13 distinct physical cards.']
+    try:
+        if len(rows) != 3:
+            return ['Use exactly three rows: Front, Middle and Back.']
+        sizes = tuple(map(len, rows))
+    except (TypeError, ValueError):
+        return ['Use three lists of cards: Front, Middle and Back.']
+    errors = [f'{name} needs {expected} cards; it currently has {actual}.'
+              for name, expected, actual in zip(names, (3, 5, 5), sizes) if expected != actual]
+    if errors:
+        return errors
+    try:
+        flat = validate_cards([card for row in rows for card in row], 13)
+    except (ValueError, TypeError):
+        return ['Use 13 distinct physical cards. Each card may appear only once; Copy A and Copy B are different cards.']
+    if set(flat) != set(hand):
+        return ['Use every card from your dealt hand exactly once; do not add cards from outside your hand.']
+    strengths = [rank(row, rules) for row in rows]
+    for name, row, strength in zip(names, rows, strengths):
+        if strength >= 0:
+            continue
+        if rules.duplicate_faces == 'forbid_within_row' and len({card % 52 for card in row}) != len(row):
+            errors.append(f'{name} contains identical faces from both decks; the current rules forbid them in one row.')
+        if rules.five_of_a_kind == 'forbidden' and len({(card % 52) // 4 for card in row}) == 1 and len(row) == 5:
+            errors.append(f'{name} contains five of a kind, which the current rules forbid.')
+    if errors:
+        return errors
+    for weaker, stronger in ((0, 1), (1, 2)):
+        if strengths[stronger] < strengths[weaker]:
+            requirement = 'at least as strong as' if rules.equal_rows_legal else 'strictly stronger than'
+            errors.append(f'{names[stronger]} ({category(strengths[stronger])}) is weaker than '
+                          f'{names[weaker]} ({category(strengths[weaker])}). '
+                          f'Make {names[stronger]} {requirement} {names[weaker]}.')
+        elif strengths[stronger] == strengths[weaker] and not rules.equal_rows_legal:
+            errors.append(f'{names[stronger]} and {names[weaker]} have equal strength; '
+                          f'the current rules require {names[stronger]} to be strictly stronger.')
+    return errors

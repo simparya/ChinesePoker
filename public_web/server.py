@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
 from game.hand_ranking import load_rules, rank, category
-from game.layout import valid, enumerate_layouts
+from game.layout import valid, enumerate_layouts, layout_errors
 from agents.opponent_simulator import arrange
 from agents.rule_distiller import choose
 
@@ -65,22 +65,42 @@ def new():
     token = cipher().encrypt(json.dumps(state).encode()).decode()
     return jsonify(token=token, rows=cards(initial), difficulty=difficulty, rules=rules.metadata())
 
+def round_state(data):
+    """Authenticate a round before checking the player's arrangement."""
+    if not isinstance(data, dict):
+        raise ValueError('Expected round data')
+    state = json.loads(cipher().decrypt(data['token'].encode(), ttl=7200))
+    rules = load_rules(ROOT / 'config/rules.yaml')
+    if len(state['hands']) != 2 or len(state['layouts']) != 2 or state['rules'] != rules.metadata():
+        raise ValueError('Round is no longer compatible')
+    return state, rules
+
+
+@app.post('/api/validate')
+def validate_arrangement():
+    try:
+        data = request.get_json(silent=True)
+        state, rules = round_state(data)
+        issues = layout_errors(state['hands'][1], data.get('rows'), rules)
+        return jsonify(valid=not issues, issues=issues)
+    except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
+        return jsonify(error='This round expired or is no longer valid. Deal a new round.'), 400
+
+
 @app.post('/api/submit')
 def submit():
     try:
-        data = request.get_json()
-        state = json.loads(cipher().decrypt(data['token'].encode(), ttl=7200))
-        rules = load_rules(ROOT / 'config/rules.yaml')
-        rows = data['rows']
-        if len(state['hands']) != 2 or len(state['layouts']) != 2:
-            raise ValueError()
-        if state['rules'] != rules.metadata() or not valid(state['hands'][1], rows, rules):
-            raise ValueError()
+        data = request.get_json(silent=True)
+        state, rules = round_state(data)
+        rows = data.get('rows')
+        issues = layout_errors(state['hands'][1], rows, rules)
+        if issues:
+            return jsonify(error=' '.join(issues), issues=issues), 400
         state['layouts'][1] = rows
         result = score_duel(state['hands'], state['layouts'], rules)
         return jsonify(score=result, players=[{'name': name, 'rows': cards(layout), 'categories': [category(rank(row, rules)) for row in layout]} for name, layout in zip(('AI dealer', 'You'), state['layouts'])])
     except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
-        return jsonify(error='Use exactly 3 / 5 / 5 cards, with front ≤ middle ≤ back. If your round expired, deal again.'), 400
+        return jsonify(error='This round expired or is no longer valid. Deal a new round.'), 400
 
 
 def score_duel(hands, layouts, rules):

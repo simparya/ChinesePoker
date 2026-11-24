@@ -239,3 +239,66 @@ test('new deals replace category rules; missing rules do not guess a category', 
   delete game.rules; await h.deal(game);
   assert.match(firstTitle(), /category unavailable/);
 });
+
+
+test('checking displays precise issues without revealing the dealer or changing cards', async () => {
+  const h = harness(); await h.deal(); const original = h.ids();
+  h.reply({valid: false, issues: ['Middle (pair) is weaker than Front (trips).']});
+  await h.elements.check.click();
+  assert.equal(h.calls[1].url, '/api/validate');
+  assert.deepEqual(h.calls[1].body.rows, dealt().rows.map(row => row.map(card => card.id)));
+  assert.equal(h.calls[1].body.token, 'round-0');
+  assert.equal(h.elements.validation.hidden, false);
+  assert.equal(h.elements.validation.children[1].children[0].textContent, 'Middle (pair) is weaker than Front (trips).');
+  assert.deepEqual(h.ids(), original);
+  assert.equal(h.elements.results.hidden, true);
+  assert.equal(h.elements.submit.hidden, false);
+});
+
+test('arrangement edits clear stale guidance, while checking does not consume undo history', async () => {
+  const h = harness(); await h.deal(); h.swap();
+  h.reply({valid: true, issues: []}); await h.elements.check.click();
+  assert.match(h.elements.validation.children[0].textContent, /legal/);
+  h.elements.undo.click(); assert.equal(h.elements.validation.hidden, true);
+  h.reply({valid: false, issues: ['Fix Back.']}); await h.elements.check.click();
+  h.swap(); assert.equal(h.elements.validation.hidden, true);
+  h.reply({valid: false, issues: ['Fix Middle.']}); await h.elements.check.click();
+  h.elements.reset.click(); assert.equal(h.elements.validation.hidden, true);
+});
+
+test('check locks editing while pending and failures allow another check', async () => {
+  const h = harness(); await h.deal(); h.swap(); const original = h.ids();
+  let finish; h.queue.push(() => new Promise(resolve => { finish = resolve; }));
+  const pending = h.elements.check.click();
+  assert.equal(h.elements.check.disabled, true);
+  assert.equal(h.elements.submit.disabled, true);
+  assert.equal(h.elements.undo.disabled, true);
+  h.elements.check.onclick(); h.swap(); assert.deepEqual(h.ids(), original);
+  assert.equal(h.calls.length, 2);
+  finish({ok: false, json: async () => ({error: 'Round expired. Deal a new round.'})});
+  await pending;
+  assert.match(h.elements.status.textContent, /Round expired/);
+  assert.equal(h.elements.check.disabled, false);
+  assert.equal(h.elements.validation.hidden, true);
+  h.reply({valid: true, issues: []}); await h.elements.check.click();
+  assert.equal(h.elements.validation.hidden, false);
+});
+
+test('new deals and reveal clear validation; stale check handlers cannot reveal more data', async () => {
+  const h = harness(); assert.equal(h.elements.check.disabled, true);
+  await h.deal(); h.reply({valid: true, issues: []}); await h.elements.check.click();
+  await h.deal(dealt(13)); assert.equal(h.elements.validation.hidden, true);
+  h.reply({valid: true, issues: []}); await h.elements.check.click();
+  h.reply(revealed()); await h.elements.submit.click();
+  assert.equal(h.elements.validation.hidden, true);
+  assert.equal(h.elements.check.disabled, true);
+  const count = h.calls.length; await h.elements.check.onclick(); assert.equal(h.calls.length, count);
+});
+
+test('issue text is rendered as text rather than HTML', async () => {
+  const h = harness(); await h.deal(); const issue = '<img src=x onerror=alert(1)>';
+  h.reply({valid: false, issues: [issue]}); await h.elements.check.click();
+  const item = h.elements.validation.children[1].children[0];
+  assert.equal(item.textContent, issue);
+  assert.equal(item.innerHTML, '');
+});
