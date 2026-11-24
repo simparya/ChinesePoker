@@ -547,3 +547,16 @@ def test_blank_line_ends_ordered_list_before_unindented_paragraph():
 def test_ordered_list_accepts_a_sibling_marker_after_blank_line():
     text = '1. First item\n\n2. # [Guide](missing.md\n)'
     assert list(gov.markdown_targets(text)) == []
+
+
+def test_indented_code_ends_before_an_unindented_paragraph(project):
+    text = '1. First item\n\n       sample code\nOutside paragraph\n2. # [Guide](missing.md\n)'
+    repo = repository(project, {'docs/new.md': text + '\n'})
+    assert gov.documentation_errors(repo, repo.changes()) == [
+        'docs/new.md: missing local link target: missing.md',
+    ]
+
+
+def test_indented_code_preserves_the_list_for_following_item_content():
+    text = '1. First item\n\n       sample code\n   Item paragraph\n2. # [Guide](missing.md\n)'
+    assert list(gov.markdown_targets(text)) == []

@@ -267,16 +267,18 @@ def markdown_targets(text):
             continue
         if not line.strip():
             in_paragraph = False
-            if active_list is not None and line_index and lines[line_index - 1].strip():
-                # Inspect each blank run once. A loose list may resume after it.
-                following = next((lines[i] for i in range(line_index + 1, len(lines))
-                                  if lines[i].strip()), '')
-                expanded = following.expandtabs(4)
-                indent = len(expanded) - len(expanded.lstrip(' '))
-                item = ordered_item(following, False, None)
-                if indent < active_list[2] and (item is None or item[:2] != active_list[:2]):
-                    active_list = None
             continue
+        if active_list is not None and not in_paragraph:
+            expanded = line.expandtabs(4)
+            indent = len(expanded) - len(expanded.lstrip(' '))
+            content_column = active_list[2]
+            if indent >= content_column + 4:
+                # Indented code cannot establish a paragraph for lazy continuation.
+                continue
+            if indent < content_column:
+                item = ordered_item(line, False, None)
+                if item is None or item[:2] != active_list[:2]:
+                    active_list = None
         heading = is_atx_heading(line, in_paragraph, active_list)
         item = ordered_item(line, in_paragraph, active_list)
         in_paragraph = not heading and not PARAGRAPH_END.fullmatch(line)
