@@ -319,3 +319,31 @@ def test_local_action_directory_restriction_is_preserved(project):
         'external/action.yml': 'runs:\n  using: composite\n  steps: []\n',
     })
     assert any('must stay inside .github/' in error for error in gov.workflow_errors(repo))
+
+
+@pytest.mark.parametrize('text', [
+    '[example](missing.md',
+    '[example](missing(v1).md',
+    '[example](<missing.md>',
+    '[example](missing.md "Title"',
+    '[example](missing.md "Unclosed title)',
+    '[example](missing.md junk)',
+])
+def test_incomplete_or_invalid_inline_links_are_text_not_missing_targets(project, text):
+    repo = repository(project, {'docs/new.md': text+'\n'})
+    assert list(gov.markdown_targets(text)) == []
+    assert gov.documentation_errors(repo, repo.changes()) == []
+
+
+@pytest.mark.parametrize('destination,title', [
+    ('guide(v1).md', ''),
+    ('guide(v1).md', ' "Title with (parentheses)"'),
+    ('<guide(v1).md>', " 'Title'"),
+    ('guide(v1).md', ' (Title)'),
+    ('guide(v1).md', r' "Escaped \"title\""'),
+])
+def test_complete_links_keep_balanced_destinations_and_optional_titles(project, destination, title):
+    text = f'[Guide]({destination}{title})'
+    repo = repository(project, {'docs/new.md': text+'\n', 'docs/guide(v1).md': '# Guide\n'})
+    assert list(gov.markdown_targets(text)) == ['guide(v1).md']
+    assert gov.documentation_errors(repo, repo.changes()) == []

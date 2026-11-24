@@ -20,6 +20,8 @@ POLICY = '.github/governance.json'
 CONTROL = {'automation/governance.py', POLICY, '.github/workflows/governance.yml'}
 SHA = re.compile(r'[0-9a-f]{40}')
 TITLE = re.compile(r'(?:feat|fix|docs|test|ci|chore|refactor|perf|build|revert)(?:\([a-z0-9][a-z0-9_. /-]*\))?!?: [^\s].*')
+# An inline destination must be followed by a complete close, optionally after a title.
+LINK_TAIL = re.compile(r"""(?:\s*\)|\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*\))""")
 LIMITS = {'max_changed_files', 'max_changed_lines', 'max_source_additions', 'max_file_bytes'}
 SOURCE = {'.py', '.js', '.cjs', '.mjs', '.html', '.css', '.yaml', '.yml'}
 
@@ -237,11 +239,12 @@ def markdown_targets(text):
             destination = line[match.end():]
             if destination.startswith('<'):
                 end = destination.find('>')
-                if end >= 0:
+                if end >= 0 and LINK_TAIL.match(destination[end + 1:]):
                     yield destination[1:end]
                 continue
             target, depth, escaped = [], 0, False
-            for char in destination:
+            end = len(destination)
+            for index, char in enumerate(destination):
                 if escaped:
                     if char not in string.punctuation:
                         target.append('\\')
@@ -253,14 +256,16 @@ def markdown_targets(text):
                     continue
                 if char == ')':
                     if depth == 0:
+                        end = index
                         break
                     depth -= 1
                 elif char == '(':
                     depth += 1
                 elif char.isspace():
+                    end = index
                     break
                 target.append(char)
-            if target and depth == 0 and not escaped:
+            if target and depth == 0 and not escaped and LINK_TAIL.match(destination[end:]):
                 yield ''.join(target)
         reference = re.match(r'^\s{0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)', line)
         if reference:
