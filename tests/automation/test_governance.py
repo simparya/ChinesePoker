@@ -328,6 +328,8 @@ def test_local_action_directory_restriction_is_preserved(project):
     '[example](missing.md "Title"',
     '[example](missing.md "Unclosed title)',
     '[example](missing.md junk)',
+    '[example](missing.md\n  "Title"',
+    '[example](<missing.md>\n\n)',
 ])
 def test_incomplete_or_invalid_inline_links_are_text_not_missing_targets(project, text):
     repo = repository(project, {'docs/new.md': text+'\n'})
@@ -347,3 +349,19 @@ def test_complete_links_keep_balanced_destinations_and_optional_titles(project, 
     repo = repository(project, {'docs/new.md': text+'\n', 'docs/guide(v1).md': '# Guide\n'})
     assert list(gov.markdown_targets(text)) == ['guide(v1).md']
     assert gov.documentation_errors(repo, repo.changes()) == []
+
+
+@pytest.mark.parametrize('angled', [False, True])
+@pytest.mark.parametrize('exists', [False, True])
+@pytest.mark.parametrize('tail', [')', '  "Guide title")'])
+def test_inline_links_accept_one_line_ending_before_the_closing_tail(project, angled, exists, tail):
+    target = 'guide(v1).md'
+    destination = f'<{target}>' if angled else target
+    text = f'[Guide]({destination}\n{tail}'
+    files = {'docs/new.md': text + '\n'}
+    if exists:
+        files['docs/' + target] = '# Guide\n'
+    repo = repository(project, files)
+    assert list(gov.markdown_targets(text)) == [target]
+    expected = [] if exists else ['docs/new.md: missing local link target: ' + target]
+    assert gov.documentation_errors(repo, repo.changes()) == expected

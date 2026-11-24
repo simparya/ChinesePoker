@@ -228,18 +228,20 @@ def growth_errors(changes, tree, policy):
 def markdown_targets(text):
     """Local inline links and reference definitions; external URLs are never fetched."""
     fenced = False
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for line_index, line in enumerate(lines):
         if line.lstrip().startswith(('```', '~~~')):
             fenced = not fenced
             continue
         if fenced:
             continue
         line = re.sub(r'`[^`]*`', '', line)
+        continuation = '\n' + lines[line_index + 1] if line_index + 1 < len(lines) else ''
         for match in re.finditer(r'!?\[[^\]]*\]\(\s*', line):
             destination = line[match.end():]
             if destination.startswith('<'):
                 end = destination.find('>')
-                if end >= 0 and LINK_TAIL.match(destination[end + 1:]):
+                if end >= 0 and LINK_TAIL.match(destination[end + 1:] + continuation):
                     yield destination[1:end]
                 continue
             target, depth, escaped = [], 0, False
@@ -265,7 +267,7 @@ def markdown_targets(text):
                     end = index
                     break
                 target.append(char)
-            if target and depth == 0 and not escaped and LINK_TAIL.match(destination[end:]):
+            if target and depth == 0 and not escaped and LINK_TAIL.match(destination[end:] + continuation):
                 yield ''.join(target)
         reference = re.match(r'^\s{0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)', line)
         if reference:
