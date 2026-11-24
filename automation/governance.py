@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import shutil
+import string
 # Fixed, resolved Git argv; no shell, hooks, network or publisher credentials.
 import subprocess  # nosec B404
 from urllib.parse import unquote, urlsplit
@@ -103,15 +104,21 @@ class Repository:
         return changes
 
 
-def load_policy(repo):
-    # Existing base policy governs the PR; a candidate cannot raise its own limits.
-    revision = repo.base if POLICY in repo.tree(repo.base) else repo.head
+def _policy_at(repo, revision):
     value = json.loads(repo.read(POLICY, revision))
-    if not isinstance(value, dict) or set(value) != LIMITS | {'version'} or value['version'] != 1:
+    if (not isinstance(value, dict) or set(value) != LIMITS | {'version'}
+            or type(value['version']) is not int or value['version'] != 1):
         raise ValueError('Unsupported governance policy schema')
     if any(type(value[key]) is not int or not 1 <= value[key] <= 10_000_000 for key in LIMITS):
         raise ValueError('Governance limits must be bounded positive integers')
     return value
+
+
+def load_policy(repo):
+    # Validate the candidate independently: adopted policy cannot be deleted or broken.
+    candidate = _policy_at(repo, repo.head)
+    # The existing base still governs this PR; candidate edits cannot change its budget.
+    return _policy_at(repo, repo.base) if POLICY in repo.tree(repo.base) else candidate
 
 
 def lint_title(event):
@@ -132,17 +139,24 @@ def maintainer_edits(event):
     if not head or not base:
         return ['PR repository identity is unavailable; restore the fork or refresh the PR metadata.']
     if head != base and pr.get('maintainer_can_modify') is not True:
-        return ['Enable "Allow edits by maintainers" on this fork pull request, then rerun governance.']
+        return ['Enable "Allow edits by maintainers" on this fork pull request, then push a new commit to refresh the governance event.']
     return []
 
 
 def workflow_errors(repo):
     errors = []
-    for path in repo.tree(repo.head):
-        is_workflow = path.startswith('.github/workflows/') and path.endswith(('.yml', '.yaml'))
-        is_action = path.startswith('.github/actions/') and PurePosixPath(path).name in ('action.yml', 'action.yaml')
-        if not is_workflow and not is_action:
+    tree = repo.tree(repo.head)
+    action_definitions = {path for path in tree if path.startswith('.github/actions/')
+                          and PurePosixPath(path).name in ('action.yml', 'action.yaml')}
+    pending = [path for path in tree if path in action_definitions
+               or path.startswith('.github/workflows/') and path.endswith(('.yml', '.yaml'))]
+    visited = set()
+    while pending:
+        path = pending.pop()
+        if path in visited:
             continue
+        visited.add(path)
+        is_action = path in action_definitions
         # UniqueLoader inherits SafeLoader; object constructors are never enabled.
         loader = UniqueLoader(repo.read(path))
         try:
@@ -176,12 +190,17 @@ def workflow_errors(repo):
                             errors.append(path + ': local actions must stay inside .github/.')
                         elif local.endswith(('.yml', '.yaml')):
                             repo.read(local)
+                            if PurePosixPath(local).name in ('action.yml', 'action.yaml'):
+                                action_definitions.add(local)
+                                pending.append(local)
                         else:
                             definitions = [local + '/' + name for name in ('action.yml', 'action.yaml') if local + '/' + name in repo.tree(repo.head)]
                             if not definitions:
                                 errors.append(path + ': local action definition is missing.')
                             for definition in definitions:
                                 repo.read(definition)
+                                action_definitions.add(definition)
+                                pending.append(definition)
                     elif not isinstance(action, str) or not (re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}', action)
                                                              or re.fullmatch(r'docker://[^\s@]+@sha256:[0-9a-f]{64}', action)):
                         errors.append(path + ': pin every external action/reusable workflow to a full commit SHA or container digest.')
@@ -214,8 +233,35 @@ def markdown_targets(text):
         if fenced:
             continue
         line = re.sub(r'`[^`]*`', '', line)
-        for target in re.findall(r'!?\[[^\]]*\]\(\s*(<[^>]+>|[^\s)]+)', line):
-            yield target.strip('<>')
+        for match in re.finditer(r'!?\[[^\]]*\]\(\s*', line):
+            destination = line[match.end():]
+            if destination.startswith('<'):
+                end = destination.find('>')
+                if end >= 0:
+                    yield destination[1:end]
+                continue
+            target, depth, escaped = [], 0, False
+            for char in destination:
+                if escaped:
+                    if char not in string.punctuation:
+                        target.append('\\')
+                    target.append(char)
+                    escaped = False
+                    continue
+                if char == '\\':
+                    escaped = True
+                    continue
+                if char == ')':
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif char == '(':
+                    depth += 1
+                elif char.isspace():
+                    break
+                target.append(char)
+            if target and depth == 0 and not escaped:
+                yield ''.join(target)
         reference = re.match(r'^\s{0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)', line)
         if reference:
             yield reference[1].strip('<>')
@@ -226,6 +272,10 @@ def documentation_errors(repo, changes):
     changed = {c.path for c in changes}
     docs = {path for path in changed if path.endswith('.md') and path in tree}
     deleted = {path for path in changed if path not in tree}
+    deleted_directories = {str(parent) for path in deleted for parent in PurePosixPath(path).parents
+                           if str(parent) != '.'}
+    deleted_directories = {directory for directory in deleted_directories
+                           if not any(path.startswith(directory + '/') for path in tree)}
     if CONTROL & changed and not docs:
         return ['Governance policy/controller changes must include a Markdown explanation and activation instructions.']
     errors = []
@@ -242,7 +292,7 @@ def documentation_errors(repo, changes):
                 continue
             decoded = unquote(url.path)
             resolved = posixpath.normpath(decoded.lstrip('/') if decoded.startswith('/') else posixpath.join(posixpath.dirname(path), decoded))
-            if path not in docs and resolved not in deleted:
+            if path not in docs and resolved not in deleted and resolved not in deleted_directories:
                 continue
             if resolved == '..' or resolved.startswith('../'):
                 errors.append(path + ': link escapes the repository: ' + target)

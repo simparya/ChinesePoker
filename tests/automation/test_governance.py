@@ -253,3 +253,69 @@ def test_yaml_object_constructors_are_rejected(project):
     repo = repository(project, {'.github/workflows/ci.yml': 'on: [pull_request]\njobs: !!python/tuple [unsafe, object]\n'})
     with pytest.raises(yaml.YAMLError):
         gov.workflow_errors(repo)
+
+
+@pytest.mark.parametrize('remaining', [False, True])
+def test_unchanged_directory_links_only_fail_when_the_whole_directory_disappears(project, remaining):
+    root, _, commit = project
+    files = {'README.md': '[Guide directory](docs/)\n'}
+    if remaining:
+        files['docs/other.md'] = '# Still here\n'
+    base = commit(files)
+    head = commit({'docs/guide.md': None})
+    repo = gov.Repository(root, base, head)
+    errors = gov.documentation_errors(repo, repo.changes())
+    if remaining:
+        assert errors == []
+    else:
+        assert errors == ['README.md: missing local link target: docs/']
+
+
+@pytest.mark.parametrize('destination', ['guide(v1).md', 'guide(v1)(draft).md',
+                                       '<guide(v1).md>', r'guide\(v1\).md'])
+def test_documentation_destinations_preserve_balanced_parentheses(project, destination):
+    repo = repository(project, {'docs/new.md': f'[Versioned guide]({destination})\n',
+                               'docs/guide(v1).md': '# Versioned guide\n',
+                               'docs/guide(v1)(draft).md': '# Draft guide\n'})
+    assert gov.documentation_errors(repo, repo.changes()) == []
+
+
+@pytest.mark.parametrize('candidate', [None, '{invalid JSON', '{}',
+                                      json.dumps(dict(POLICY, max_changed_files=-1)),
+                                      json.dumps(dict(POLICY, version=True))])
+def test_adopted_policy_cannot_be_deleted_or_broken_by_candidate(project, candidate):
+    repo = repository(project, {gov.POLICY: candidate})
+    with pytest.raises(ValueError):
+        gov.load_policy(repo)
+    # The base is valid independently of the rejected candidate.
+    assert json.loads(repo.read(gov.POLICY, repo.base)) == POLICY
+
+
+def test_valid_candidate_policy_is_checked_but_base_limits_still_govern(project):
+    repo = repository(project, {gov.POLICY: json.dumps(dict(POLICY, max_source_additions=1)),
+                               'new.py': 'one\ntwo\nthree\n'})
+    assert gov.load_policy(repo) == POLICY
+    assert gov.evaluate('codebase-growth-guardrails', repo, {})['passed']
+
+
+@pytest.mark.parametrize('filename', ['action.yml', 'action.yaml'])
+@pytest.mark.parametrize('nested_pin', ['main', PIN])
+def test_referenced_local_actions_outside_actions_directory_are_scanned(project, filename, nested_pin):
+    repo = repository(project, {
+        '.github/workflows/ci.yml': 'on: [pull_request]\njobs:\n  test:\n    steps:\n      - uses: ./.github/actions/entry\n',
+        '.github/actions/entry/action.yml': 'runs:\n  using: composite\n  steps:\n    - uses: ./.github/shared/review\n',
+        '.github/shared/review/'+filename: 'runs:\n  using: composite\n  steps:\n    - uses: org/action@'+nested_pin+'\n',
+    })
+    errors = gov.workflow_errors(repo)
+    if nested_pin == PIN:
+        assert errors == []
+    else:
+        assert any('.github/shared/review/'+filename in error and 'pin every external' in error for error in errors)
+
+
+def test_local_action_directory_restriction_is_preserved(project):
+    repo = repository(project, {
+        '.github/workflows/ci.yml': 'on: [pull_request]\njobs:\n  test:\n    steps:\n      - uses: ./external\n',
+        'external/action.yml': 'runs:\n  using: composite\n  steps: []\n',
+    })
+    assert any('must stay inside .github/' in error for error in gov.workflow_errors(repo))

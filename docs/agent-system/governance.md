@@ -35,6 +35,8 @@ There is no PR-label or comment override. Split an oversized PR into meaningful
 increments. To change policy, submit a separately reviewed policy/docs PR that
 fits the current limits. The **base revision's policy** governs an existing PR;
 increasing limits in the candidate cannot approve that candidate's own growth.
+The candidate policy must independently remain valid; deleting it or introducing
+invalid JSON/schema is rejected even when the base policy is still valid.
 
 ## Trust and recovery
 
@@ -70,7 +72,9 @@ policy parsing errors fail rather than silently approving a change.
    automatic merge is enabled by this implementation.
 4. A failing check reports its reason in the job log and summary. Fix the PR and
    push again; title-only fixes can use **Edit PR**. For a fork, enable maintainer
-   edits and rerun the workflow. Missing/cancelled policy jobs keep `checks` red.
+   edits and push a new commit to trigger a fresh event. Reruns reuse the original
+   event payload, including its old `maintainer_can_modify` value.
+   Missing/cancelled policy jobs keep `checks` red.
 
 ```sh
 python -m pytest tests/automation/test_governance.py tests/automation/test_workflow_permissions.py -vv
