@@ -24,6 +24,8 @@ TITLE = re.compile(r'(?:feat|fix|docs|test|ci|chore|refactor|perf|build|revert)(
 ATX_HEADING = re.compile(
     r'^(?: {0,3}(?:>[\t ]?|(?:[-+*]|[0-9]{1,9}[.)])[\t ]+))* {0,3}#{1,6}(?=[\t ]|$)'
 )
+ORDERED_ITEM = re.compile(r'^( {0,3})([0-9]{1,9})([.)])[\t ]+')
+PARAGRAPH_END = re.compile(r'^ {0,3}(?:=+|(?:-[\t ]*)+|(?:\*[\t ]*){3,}|(?:_[\t ]*){3,})[\t ]*$')
 # An inline destination must be followed by a complete close, optionally after a title.
 LINK_TAIL = re.compile(r"""(?:\s*\)|\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*\))""")
 LIMITS = {'max_changed_files', 'max_changed_lines', 'max_source_additions', 'max_file_bytes'}
@@ -229,19 +231,43 @@ def growth_errors(changes, tree, policy):
     return errors, counts
 
 
+def ordered_item(line, in_paragraph, active_list):
+    """Return the indent and delimiter if this line can open an ordered item."""
+    marker = ORDERED_ITEM.match(line)
+    if marker:
+        indent, number, delimiter = marker.groups()
+        key = (indent, delimiter)
+        if not in_paragraph or int(number) == 1 or key == active_list:
+            return key
+    return None
+
+
+def is_atx_heading(line, in_paragraph, active_list):
+    return bool(ATX_HEADING.match(line)) and (
+        not ORDERED_ITEM.match(line) or ordered_item(line, in_paragraph, active_list) is not None
+    )
+
+
 def markdown_targets(text):
     """Local inline links and reference definitions; external URLs are never fetched."""
     fenced = False
+    in_paragraph, active_list = False, None
     lines = text.splitlines()
     for line_index, line in enumerate(lines):
         if line.lstrip().startswith(('```', '~~~')):
             fenced = not fenced
+            in_paragraph, active_list = False, None
             continue
         if fenced:
             continue
+        heading = is_atx_heading(line, in_paragraph, active_list)
+        item = ordered_item(line, in_paragraph, active_list)
+        in_paragraph = bool(line.strip()) and not heading and not PARAGRAPH_END.fullmatch(line)
+        if item is not None or not in_paragraph:
+            active_list = item
         next_line = lines[line_index + 1] if line_index + 1 < len(lines) else ''
         continuation = ''
-        if next_line and not (ATX_HEADING.match(line) or ATX_HEADING.match(next_line)):
+        if in_paragraph and next_line and not is_atx_heading(next_line, in_paragraph, active_list):
             continuation = '\n' + next_line
         line = re.sub(r'`[^`]*`', '', line)
         for match in re.finditer(r'!?\[[^\]]*\]\(\s*', line):

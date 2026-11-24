@@ -383,3 +383,24 @@ def test_complete_atx_heading_links_are_still_checked(project, destination):
     assert gov.documentation_errors(repo, repo.changes()) == [
         'docs/new.md: missing local link target: missing.md',
     ]
+
+
+@pytest.mark.parametrize('destination', ['missing.md', '<missing.md>'])
+@pytest.mark.parametrize('marker', ['2.', '2)', '0.'])
+def test_noninterrupting_ordered_marker_keeps_link_in_paragraph(project, destination, marker):
+    text = f'An existing paragraph\n{marker} # [Guide]({destination}\n)'
+    repo = repository(project, {'docs/new.md': text + '\n'})
+    assert gov.documentation_errors(repo, repo.changes()) == [
+        'docs/new.md: missing local link target: missing.md',
+    ]
+
+
+@pytest.mark.parametrize('destination', ['missing.md', '<missing.md>'])
+@pytest.mark.parametrize('prefix,marker', [
+    ('', '2.'), ('An existing paragraph\n\n', '2.'), ('An existing paragraph\n', '1.'),
+    ('An existing paragraph\n', '01.'), ('1. First list item\n', '2.'),
+])
+def test_ordered_list_headings_cannot_complete_links_on_the_next_line(project, destination, prefix, marker):
+    text = f'{prefix}{marker} # [Guide]({destination}\n)'
+    repo = repository(project, {'docs/new.md': text + '\n'})
+    assert gov.documentation_errors(repo, repo.changes()) == []
