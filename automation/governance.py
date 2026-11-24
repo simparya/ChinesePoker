@@ -232,13 +232,18 @@ def growth_errors(changes, tree, policy):
 
 
 def ordered_item(line, in_paragraph, active_list):
-    """Return the indent and delimiter if this line can open an ordered item."""
+    """Return the indent, delimiter and content column of a valid ordered item."""
     marker = ORDERED_ITEM.match(line)
     if marker:
         indent, number, delimiter = marker.groups()
         key = (indent, delimiter)
-        if not in_paragraph or int(number) == 1 or key == active_list:
-            return key
+        sibling = active_list is not None and key == active_list[:2]
+        if not in_paragraph or int(number) == 1 or sibling:
+            marker_end = marker.end(3)
+            content_column = len(marker[0].expandtabs(4))
+            if content_column - marker_end > 4:
+                content_column = marker_end + 1
+            return (*key, content_column)
     return None
 
 
@@ -260,9 +265,21 @@ def markdown_targets(text):
             continue
         if fenced:
             continue
+        if not line.strip():
+            in_paragraph = False
+            if active_list is not None and line_index and lines[line_index - 1].strip():
+                # Inspect each blank run once. A loose list may resume after it.
+                following = next((lines[i] for i in range(line_index + 1, len(lines))
+                                  if lines[i].strip()), '')
+                expanded = following.expandtabs(4)
+                indent = len(expanded) - len(expanded.lstrip(' '))
+                item = ordered_item(following, False, None)
+                if indent < active_list[2] and (item is None or item[:2] != active_list[:2]):
+                    active_list = None
+            continue
         heading = is_atx_heading(line, in_paragraph, active_list)
         item = ordered_item(line, in_paragraph, active_list)
-        in_paragraph = bool(line.strip()) and not heading and not PARAGRAPH_END.fullmatch(line)
+        in_paragraph = not heading and not PARAGRAPH_END.fullmatch(line)
         if item is not None or not in_paragraph:
             active_list = item
         next_line = lines[line_index + 1] if line_index + 1 < len(lines) else ''

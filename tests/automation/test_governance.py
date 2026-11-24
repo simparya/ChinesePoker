@@ -531,3 +531,19 @@ def test_workflow_runs_the_controller_from_the_expected_revision(
         expected_controller, 'changes', '--repo', str(root), '--base', base,
         '--head', head, '--event', str(event_file),
     ]
+
+
+@pytest.mark.parametrize('marker,indent,sibling', [('1.', '   ', '2.'), ('100)', '     ', '101)')])
+def test_ordered_list_survives_blank_lines_before_indented_item_content(marker, indent, sibling):
+    text = f'{marker} First item\n\n\n{indent}Continuation\n{sibling} # [Guide](missing.md\n)'
+    assert list(gov.markdown_targets(text)) == []
+
+
+def test_blank_line_ends_ordered_list_before_unindented_paragraph():
+    text = '1. First item\n\nNew paragraph\n2. # [Guide](m\n)'
+    assert list(gov.markdown_targets(text)) == ['m']
+
+
+def test_ordered_list_accepts_a_sibling_marker_after_blank_line():
+    text = '1. First item\n\n2. # [Guide](missing.md\n)'
+    assert list(gov.markdown_targets(text)) == []
