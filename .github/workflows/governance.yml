@@ -1,0 +1,93 @@
+name: Workflow and PR governance
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: governance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  policy:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - changes
+          - check-hash
+          - commit-lint
+          - doc-check
+          - codebase-growth-guardrails
+          - require-maintainer-edits
+    steps:
+      - name: Check out candidate Git objects without saved credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up policy runtime
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install YAML reader without project dependencies
+        run: python -m pip install 'PyYAML>=6,<7'
+      - name: Evaluate pinned revisions using the base controller
+        env:
+          POLICY_CHECK: ${{ matrix.check }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [ -z "$BASE_SHA" ]; then BASE_SHA="$(git rev-parse "$HEAD_SHA^")"; fi
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          policy_sha="$BASE_SHA"
+          if ! git cat-file -e "$BASE_SHA:automation/governance.py" 2>/dev/null; then
+            # First adoption only: this PR introduces the controller for review.
+            policy_sha="$HEAD_SHA"
+          fi
+          git show "$policy_sha:automation/governance.py" > "$RUNNER_TEMP/pr-governance.py"
+          python "$RUNNER_TEMP/pr-governance.py" "$POLICY_CHECK" \
+            --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --event "$GITHUB_EVENT_PATH"
+  workflow-tests:
+    name: workflow-governance-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out candidate regression tests
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install governance test dependencies only
+        run: python -m pip install 'pytest>=8,<9' 'PyYAML>=6,<7'
+      - name: Run named policy and workflow security regression cases
+        run: python -m pytest tests/automation/test_governance.py tests/automation/test_workflow_permissions.py -vv
+  checks:
+    name: checks
+    needs: [policy, workflow-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require every governance check to succeed
+        env:
+          POLICY_RESULT: ${{ needs.policy.result }}
+          TEST_RESULT: ${{ needs.workflow-tests.result }}
+        run: |
+          test "$POLICY_RESULT" = success
+          test "$TEST_RESULT" = success
