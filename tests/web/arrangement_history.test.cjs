@@ -302,3 +302,35 @@ test('issue text is rendered as text rather than HTML', async () => {
   assert.equal(item.textContent, issue);
   assert.equal(item.innerHTML, '');
 });
+
+function highlightedRows(h) {
+  return [0, 1, 2].filter(index => {
+    const title = h.elements.rows.children[index * 2];
+    assert.equal(title.className.includes('order-conflict'), title.textContent.includes('Row order conflict'));
+    return title.className.includes('order-conflict');
+  });
+}
+
+test('check labels only involved rows and clears the labels after editing', async () => {
+  const h = harness();
+  await h.deal();
+  h.reply({valid: false, issues: ['Back is weaker than Middle.'], order_rows: [1, 2]});
+  await h.elements.check.click();
+  assert.deepEqual(highlightedRows(h), [1, 2]);
+  h.card(0, 0).click();
+  assert.deepEqual(highlightedRows(h), [1, 2], 'Selecting a card alone leaves the layout and feedback intact');
+  h.card(1, 0).click();
+  assert.deepEqual(highlightedRows(h), []);
+});
+
+test('failed reveal highlights both rows and a corrected check removes the warning', async () => {
+  const h = harness();
+  await h.deal();
+  h.reply({error: 'Middle is weaker than Front.', issues: ['Middle is weaker than Front.'], order_rows: [0, 1]}, false);
+  await h.elements.submit.click();
+  assert.deepEqual(highlightedRows(h), [0, 1]);
+  assert.equal(h.elements.results.hidden, true);
+  h.reply({valid: true, issues: []});
+  await h.elements.check.click();
+  assert.deepEqual(highlightedRows(h), []);
+});

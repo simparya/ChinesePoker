@@ -4,7 +4,7 @@ import random
 import pytest
 from game.cards import parse
 from game.hand_ranking import Rules
-from game.layout import layout_errors, valid
+from game.layout import layout_errors, layout_feedback, valid
 
 
 def layout(*rows):
@@ -40,7 +40,8 @@ def test_order_errors_use_full_rank_including_kickers(rows, expected):
 def test_equal_strength_rows_only_fail_under_strict_ordering():
     rows = layout('2c-A 3d-A 4h-A', 'Ac-A Kd-A Qh-A Js-A 9c-A', 'Ac-B Kd-B Qh-B Js-B 9c-B')
     assert layout_errors(hand(rows), rows, Rules(equal_rows_legal=True)) == []
-    errors = layout_errors(hand(rows), rows, Rules(equal_rows_legal=False))
+    errors, order_rows = layout_feedback(hand(rows), rows, Rules(equal_rows_legal=False))
+    assert order_rows == [1, 2]
     assert len(errors) == 1 and 'Back and Middle have equal strength' in errors[0]
     assert 'strictly stronger' in errors[0]
 
@@ -84,3 +85,11 @@ def test_feedback_agrees_with_unchanged_legality_gate_across_rules():
             cards = rng.sample(range(104), 13)
             rows = [cards[:3], cards[3:8], cards[8:]]
             assert (not layout_errors(cards, rows, rules)) == valid(cards, rows, rules)
+
+
+
+def test_both_order_violations_highlight_each_row_once():
+    rows = layout('Ac-A Ad-A Ah-A', 'Kc-A Kd-A 2h-A 3s-A 4c-A', '2c-A 5h-A 7d-A 9s-A Jc-A')
+    errors, order_rows = layout_feedback(hand(rows), rows)
+    assert len(errors) == 2
+    assert order_rows == [0, 1, 2]

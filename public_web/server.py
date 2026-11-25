@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
 from game.hand_ranking import load_rules, rank, category
-from game.layout import valid, enumerate_layouts, layout_errors
+from game.layout import valid, enumerate_layouts, layout_feedback
 from agents.opponent_simulator import arrange
 from agents.rule_distiller import choose
 
@@ -81,8 +81,11 @@ def validate_arrangement():
     try:
         data = request.get_json(silent=True)
         state, rules = round_state(data)
-        issues = layout_errors(state['hands'][1], data.get('rows'), rules)
-        return jsonify(valid=not issues, issues=issues)
+        issues, order_rows = layout_feedback(state['hands'][1], data.get('rows'), rules)
+        result = {'valid': not issues, 'issues': issues}
+        if order_rows:
+            result['order_rows'] = order_rows
+        return jsonify(result)
     except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
         return jsonify(error='This round expired or is no longer valid. Deal a new round.'), 400
 
@@ -93,9 +96,12 @@ def submit():
         data = request.get_json(silent=True)
         state, rules = round_state(data)
         rows = data.get('rows')
-        issues = layout_errors(state['hands'][1], rows, rules)
+        issues, order_rows = layout_feedback(state['hands'][1], rows, rules)
         if issues:
-            return jsonify(error=' '.join(issues), issues=issues), 400
+            result = {'error': ' '.join(issues), 'issues': issues}
+            if order_rows:
+                result['order_rows'] = order_rows
+            return jsonify(result), 400
         state['layouts'][1] = rows
         result = score_duel(state['hands'], state['layouts'], rules)
         return jsonify(score=result, players=[{'name': name, 'rows': cards(layout), 'categories': [category(rank(row, rules)) for row in layout]} for name, layout in zip(('AI dealer', 'You'), state['layouts'])])
