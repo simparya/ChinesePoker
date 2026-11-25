@@ -23,6 +23,20 @@ python -m pip install -r requirements.txt -r automation/security-requirements.tx
 python -m pytest -q
 python -m automation.qa_gate --mode daily
 python -m automation.qa_gate --mode weekly
+```
+
+For a committed candidate, set `BASE_SHA` to the recorded base commit and
+check the complete candidate diff.
+
+```sh
+git diff --check "$BASE_SHA" HEAD --
+```
+
+For uncommitted changes to tracked files, check both the staged patch and the
+unstaged edits.
+
+```sh
+git diff --cached --check
 git diff --check
 ```
 
