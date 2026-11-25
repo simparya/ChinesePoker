@@ -82,10 +82,11 @@ def source_digest(root):
     return digest.hexdigest()
 
 
-def run_checks(run_dir):
+def run_checks(run_dir, mode='daily'):
     """No API key or GitHub credential is passed to test/scanner commands."""
     import signal
     from .security_scan import scan
+    from .qa_gate import run_gate
     from defusedxml import ElementTree as ET
     from defusedxml.common import DefusedXmlException
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -101,11 +102,12 @@ def run_checks(run_dir):
         code = process.returncode
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL); process.communicate(); code = 124
-    failed, total = [], 0
+    failed, total, skipped = [], 0, 0
     try:
         tree = ET.parse(junit)
         for case in tree.iter('testcase'):
             total += 1
+            skipped += case.find('skipped') is not None
             if case.find('failure') is not None or case.find('error') is not None:
                 failed.append(clean(case.get('classname', '') + '::' + case.get('name', ''), 250))
     except (OSError, ET.ParseError, DefusedXmlException):
@@ -114,9 +116,10 @@ def run_checks(run_dir):
     junit.unlink(missing_ok=True)
     scanners = scan(core.ROOT)
     result = {'tests': {'returncode': code, 'count': total, 'failed_ids': sorted(failed),
-                        'passed': code == 0 and total > 0,
+                        'passed': code == 0 and total > 0 and skipped == 0, 'skipped': skipped,
                         'actionable_failure': code == 1 and bool(failed)},
-              'scanners': scanners, 'source_digest': source_digest(core.ROOT)}
+              'scanners': scanners, 'quality_gate': run_gate(core.ROOT, mode),
+              'source_digest': source_digest(core.ROOT)}
     core.dump(run_dir / 'checks.json', result)
     return result
 
@@ -147,6 +150,8 @@ def choose_run(checks, state, config, mode, *, key_available, manual=False, allo
         scanner_ready = bool(scanners) and all(item.get('status') == 'completed' and item.get('findings') == 0 for item in scanners.values())
         if not scanner_ready:
             decision['reason'] = 'Security scanner unavailable or findings require private review; no paid AI'
+        elif checks.get('quality_gate', {}).get('passed') is False:
+            decision['reason'] = 'Deterministic quality check failed or unavailable; no paid AI'
         elif mode == 'daily' and not daily_feature and not tests.get('actionable_failure'):
             decision['reason'] = 'No actionable test failure; no paid AI'
         elif mode == 'weekly' and (config.stage != 'features' or not tests.get('passed')):
@@ -277,6 +282,7 @@ def report(run_dir, mode):
     budget = core.read(run_dir / 'budget.json', {'run_ai': False, 'reason': 'Checks did not complete'})
     scanners = checks.get('scanners', {})
     checks_ok = (checks.get('tests', {}).get('passed', False) and bool(scanners)
+                 and checks.get('quality_gate', {}).get('passed', True)
                  and all(v.get('status') == 'completed' and v.get('findings') == 0 for v in scanners.values()))
     if not (run_dir / 'analysis.json').exists():
         core.dump(run_dir / 'analysis.json', {'agents': {}, 'findings': [], 'features': [], 'errors': [],
@@ -302,7 +308,7 @@ def main():
     parser.add_argument('--run-dir', type=Path, default=Path('.ai-run'))
     parser.add_argument('--mode', choices=['daily', 'weekly'], default='daily')
     args = parser.parse_args()
-    if args.command == 'checks': run_checks(args.run_dir)
+    if args.command == 'checks': run_checks(args.run_dir, args.mode)
     elif args.command == 'decide': decide(args.run_dir, args.mode)
     elif args.command == 'aggregate': aggregate(args.run_dir, args.mode)
     elif args.command == 'report':

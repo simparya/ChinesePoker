@@ -347,26 +347,44 @@ def apply_patch(run_dir):
     agent_prompt(run_dir, 'qa-reviewer')
 
 
-def qa_check(run_dir):
+def clean_qa_scanners(scanners):
+    return set(scanners) == {'dependencies', 'static'} and all(
+        result.get('status') == 'completed' and result.get('findings') == 0 for result in scanners.values()
+    )
+
+
+def qa_check(run_dir, mode='daily'):
     import sys
+    from .qa_gate import completed_tests, run_gate
+    from .security_scan import scan
+    (run_dir / 'qa-tests.json').unlink(missing_ok=True)
+    (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     # Never accept commands proposed by the coding agent for the trusted QA gate.
     targets = sorted(p.as_posix() for p in (ROOT / 'tests').rglob('test_*.py'))
     command = [sys.executable, '-m', 'pytest', *[str(Path(p).relative_to(ROOT)) for p in targets], '-q']
     results = [execute_test(command, ROOT, timeout=600)]
     change_list = read(run_dir / 'changes.json')
-    value = {'patch_sha256': patch_digest(change_list), 'tests': results,
-             'passed': bool(targets) and all(r['returncode'] == 0 and ' passed' in r['output'] for r in results)}
+    quality = run_gate(ROOT, mode)
+    scanners = scan(ROOT)
+    tests_passed = bool(targets) and all(r['returncode'] == 0 and completed_tests(r['output']) for r in results)
+    value = {'patch_sha256': patch_digest(change_list),
+             'tests': [{key: r[key] for key in ('command', 'returncode')} for r in results],
+             'quality_gate': quality, 'scanners': scanners,
+             'passed': tests_passed and quality['passed'] and clean_qa_scanners(scanners)}
     dump(run_dir / 'qa-tests.json', value)
     return value
 
 
 def finalize(run_dir):
+    (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     task = read(run_dir / 'task.json'); context = read(run_dir / 'context.json')
     review = read(run_dir / 'outputs/qa-reviewer.json')
     validate_agent_output(review, 'qa-reviewer')
     tests = read(run_dir / 'qa-tests.json', {})
     change_list = read(run_dir / 'changes.json', [])
-    approved = review['status'] == 'ok' and not review['findings'] and tests.get('passed') is True
+    approved = (review['status'] == 'ok' and not review['findings'] and tests.get('passed') is True
+                and tests.get('quality_gate', {}).get('passed') is True
+                and clean_qa_scanners(tests.get('scanners', {})))
     if not approved or tests.get('patch_sha256') != patch_digest(change_list):
         if task:
             StateManager(run_dir / 'state.json').fail(task['task_id'], 'Independent QA or tests rejected the patch')
@@ -378,7 +396,17 @@ def finalize(run_dir):
     body = task['description'] + '\n\nAcceptance criteria:\n' + '\n'.join('- ' + s for s in task['acceptance_criteria'])
     if task.get('issue_number'):
         body += f'\n\nFixes #{task["issue_number"]}'
-    manifest = {'branch': task['branch'], 'title': task['title'], 'body': body,
+    body += ('\n\n## Internal QA\n\n'
+             '- Independent review, full pytest suite, and both security scans passed.\n'
+             f'- Reviewed patch SHA-256: `{tests["patch_sha256"]}`.')
+    for check in tests['quality_gate'].get('checks', []):
+        body += f'\n- {check["name"]}: {check["status"]}'
+    from .governance import TITLE
+    title = ' '.join(task['title'].split())
+    if not TITLE.fullmatch(title):
+        prefix = 'fix' if task.get('role') == 'debugging-agent' else 'feat'
+        title = f'{prefix}: {title}'
+    manifest = {'branch': task['branch'], 'title': title[:120].rstrip(), 'body': body,
                 'base': context['base'], 'base_sha': context['base_sha'], 'changes': change_list,
                 'patch_sha256': patch_digest(change_list),
                 'qa': {'reviewer': 'qa-reviewer', 'approved': True, 'patch_sha256': tests['patch_sha256'], 'tests': tests['tests']}}
@@ -586,7 +614,7 @@ def main():
     elif args.command == 'capture-patch': changes(folder)
     elif args.command == 'apply-patch': apply_patch(folder)
     elif args.command == 'qa-check':
-        if not qa_check(folder)['passed']: raise SystemExit(1)
+        if not qa_check(folder, args.mode)['passed']: raise SystemExit(1)
     elif args.command == 'finalize': finalize(folder)
     elif args.command == 'publish-issues': publish_issues(folder)
     elif args.command == 'publish-prs': publish_prs(folder)

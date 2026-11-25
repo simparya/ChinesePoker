@@ -20,20 +20,28 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
-      - name: Install application and test dependencies
-        run: python -m pip install -r requirements.txt
+      - name: Install application, test and coverage dependencies
+        run: python -m pip install -r requirements.txt 'coverage>=7.6,<8'
       - name: Set up Node.js for browser interaction tests
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - name: Run named application and automation test cases
-        run: python -m pytest -vv
-      - name: Browser interactions - card arrangement controls
-        run: node tests/web/arrangement_history.test.cjs
+        shell: bash
+        run: |
+          pytest_log="$(mktemp)"
+          trap 'rm -f "$pytest_log"' EXIT
+          python -m coverage run --branch --source=game,agents,automation,public_web -m pytest -vv | tee "$pytest_log"
+          python -c 'from pathlib import Path; import sys; from automation.qa_gate import completed_tests; sys.exit(0 if completed_tests(Path(sys.argv[1]).read_text()) else "The required pytest suite did not complete without skips or deselections")' "$pytest_log"
+      - name: Report branch coverage
+        run: python -m coverage report
+      - name: Compile source and verify browser interactions
+        run: python -m automation.qa_gate --mode daily --verbose
       - name: Check patch whitespace
-        run: git diff --check
+        run: git diff --check HEAD^ HEAD --

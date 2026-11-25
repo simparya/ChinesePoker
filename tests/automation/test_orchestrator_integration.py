@@ -86,7 +86,9 @@ def test_qa_finalize_refuses_patch_changed_after_review(tmp_path, monkeypatch, v
     orchestrator.dump(run / 'changes.json', valid_manifest['changes'])
     orchestrator.dump(run / 'outputs/qa-reviewer.json', {'agent': 'qa-reviewer', 'status': 'ok',
         'summary': 'Controlled separate review fixture approved.', 'findings': [], 'features': [], 'task': None})
-    orchestrator.dump(run / 'qa-tests.json', {'passed': True, 'patch_sha256': valid_manifest['patch_sha256'],
+    orchestrator.dump(run / 'qa-tests.json', {'passed': True, 'quality_gate': {'passed': True},
+        'scanners': {name: {'status': 'completed', 'findings': 0} for name in ('dependencies', 'static')},
+        'patch_sha256': valid_manifest['patch_sha256'],
                                            'tests': valid_manifest['qa']['tests']})
     (tmp_path / 'calculator.py').write_text('print("unreviewed modification")\n')
     with pytest.raises(ValueError, match='differs'):

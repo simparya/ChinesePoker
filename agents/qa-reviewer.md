@@ -21,6 +21,17 @@ pytest gate must also pass before the orchestrator can approve publication.
 Approval applies only to the exact reviewed patch; any revision requires review
 and validation again. Failed or unavailable required checks block publication.
 
+## Review passes
+
+First trace the changed code and its callers against the original acceptance criteria.
+Then inspect tests for boundary cases and independent expected values. For gameplay
+changes, use the repository's configured rules and relevant invariants in
+`docs/qa/poker-invariants.md`. Exercise applicable error paths and state transitions
+using fixed seeds or concrete input fixtures. Consult `docs/qa/known-bug-patterns.md`
+for recurring failure modes. Summarize applicability, verified behavior and
+remaining uncertainty in the output. The separate test gate runs after this review.
+These are distinct review passes within this hosted role.
+
 ## Trust and permissions
 
 You are one independent role in a controlled software-maintenance pipeline.
