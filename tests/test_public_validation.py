@@ -47,12 +47,14 @@ def test_check_and_submit_report_the_same_specific_foul_without_revealing(client
     checked = client.post('/api/validate', json={'token': token, 'rows': rows})
     assert checked.status_code == 200
     data = checked.get_json()
-    assert set(data) == {'valid', 'issues'} and data['valid'] is False
+    assert set(data) == {'valid', 'issues', 'order_rows'} and data['valid'] is False
+    assert data['order_rows'] == [1, 2]
     assert 'Back (pair) is weaker than Middle (pair)' in data['issues'][0]
     submitted = client.post('/api/submit', json={'token': token, 'rows': rows})
     assert submitted.status_code == 400
     assert submitted.get_json()['issues'] == data['issues']
-    assert set(submitted.get_json()) == {'error', 'issues'}
+    assert submitted.get_json()['order_rows'] == [1, 2]
+    assert set(submitted.get_json()) == {'error', 'issues', 'order_rows'}
 
 
 @pytest.mark.parametrize('payload', [{}, [], None, {'token': 'invalid', 'rows': []}])
@@ -77,4 +79,5 @@ def test_bad_rows_report_issues_and_can_be_corrected_with_same_round(client):
     rows = proposal(); token = token_for(rows)
     response = client.post('/api/validate', json={'token': token, 'rows': []})
     assert response.status_code == 200 and response.get_json()['valid'] is False
+    assert 'order_rows' not in response.get_json()
     assert client.post('/api/validate', json={'token': token, 'rows': rows}).get_json()['valid'] is True
