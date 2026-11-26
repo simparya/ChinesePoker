@@ -334,3 +334,30 @@ test('failed reveal highlights both rows and a corrected check removes the warni
   await h.elements.check.click();
   assert.deepEqual(highlightedRows(h), []);
 });
+
+test('reveal shows each row reason beside its outcome and keeps the dealer tie label', async () => {
+  const h = harness();
+  await h.deal();
+  const result = revealed();
+  result.score.ties[0][0] = true;
+  result.row_explanations = [
+    'Both hands have equal strength. The dealer wins ties.',
+    'You win on kicker (ace vs. king).',
+    '<strong>The dealer wins on trip rank.</strong>',
+  ];
+
+  h.reply({valid: true, issues: []});
+  await h.elements.check.click();
+  assert.equal(h.elements.results.hidden, true);
+  assert.equal(h.elements.results.children.length, 0);
+
+  h.reply(result);
+  await h.elements.submit.click();
+  const panel = h.elements.results.children[0];
+  const table = panel.children.find(element => element.tagName === 'TABLE');
+  const rows = table.children.find(element => element.tagName === 'TBODY').children;
+  assert.deepEqual(rows.map(row => row.children[0].textContent), ['Front', 'Middle', 'Back']);
+  assert.deepEqual(rows.map(row => row.children[3].textContent), ['Tie · dealer wins', 'You win', 'Dealer wins']);
+  assert.deepEqual(rows.map(row => row.children[3].children[0].textContent), result.row_explanations);
+  assert.equal(rows[2].children[3].children[0].innerHTML, '');
+});

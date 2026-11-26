@@ -7,7 +7,7 @@ import numpy as np
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
-from game.hand_ranking import load_rules, rank, category
+from game.hand_ranking import BASE, load_rules, rank, category
 from game.layout import valid, enumerate_layouts, layout_feedback
 from agents.opponent_simulator import arrange
 from agents.rule_distiller import choose
@@ -104,7 +104,12 @@ def submit():
             return jsonify(result), 400
         state['layouts'][1] = rows
         result = score_duel(state['hands'], state['layouts'], rules)
-        return jsonify(score=result, players=[{'name': name, 'rows': cards(layout), 'categories': [category(rank(row, rules)) for row in layout]} for name, layout in zip(('AI dealer', 'You'), state['layouts'])])
+        players = [
+            {'name': name, 'rows': cards(layout), 'categories': [category(value) for value in strengths]}
+            for name, layout, strengths in zip(('AI dealer', 'You'), state['layouts'], result['strengths'])
+        ]
+        explanations = [explain_row_result(dealer, player) for dealer, player in zip(*result['strengths'])]
+        return jsonify(score=result, players=players, row_explanations=explanations)
     except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
         return jsonify(error='This round expired or is no longer valid. Deal a new round.'), 400
 
@@ -121,3 +126,51 @@ def score_duel(hands, layouts, rules):
     ties = [a == b for a, b in zip(*strengths)]
     return {'dealer_wins': sum(wins), 'player_wins': 3 - sum(wins),
             'comparisons': [wins], 'ties': [ties], 'strengths': strengths}
+
+
+
+DECIDING_RANKS = {
+    'pair': ('pair rank',),
+    'two pair': ('higher pair rank', 'lower pair rank'),
+    'trips': ('trip rank',),
+    'straight': ('straight high card',),
+    'full house': ('trip rank', 'pair rank'),
+    'quads': ('four-of-a-kind rank',),
+    'straight flush': ('straight flush high card',),
+    'five of a kind': ('five-of-a-kind rank',),
+}
+RANK_NAMES = ('2', '3', '4', '5', '6', '7', '8', '9', '10', 'jack', 'queen', 'king', 'ace')
+CARD_POSITIONS = ('highest', 'second-highest', 'third-highest', 'fourth-highest', 'fifth-highest')
+
+
+def explain_row_result(dealer, player):
+    """Explain two legal strengths from matching rows without reevaluating the cards."""
+    if dealer == player:
+        return 'Both hands have equal strength. The dealer wins ties.'
+
+    dealer_wins = dealer > player
+    winner, loser = (dealer, player) if dealer_wins else (player, dealer)
+    winner_name = 'The dealer' if dealer_wins else 'You'
+    winner_possessive, loser_possessive = ("The dealer's", 'your') if dealer_wins else ('Your', "the dealer's")
+    winner_category, loser_category = category(winner), category(loser)
+    if winner_category != loser_category:
+        return f'{winner_possessive} hand ({winner_category}) beats {loser_possessive} hand ({loser_category}).'
+
+    # The score packs rank values in base 15, from most to least significant.
+    for index, place in enumerate((15**4, 15**3, 15**2, 15, 1)):
+        winner_rank = winner % BASE // place % 15
+        loser_rank = loser % BASE // place % 15
+        if winner_rank == loser_rank:
+            continue
+        labels = DECIDING_RANKS.get(winner_category)
+        if labels is None:  # Flush and high card compare the cards in descending rank order.
+            detail = f'{CARD_POSITIONS[index]} card'
+        elif index < len(labels):
+            detail = labels[index]
+        else:
+            detail = 'kicker'
+        winning_rank, losing_rank = RANK_NAMES[winner_rank - 2], RANK_NAMES[loser_rank - 2]
+        verb = 'wins' if dealer_wins else 'win'
+        return f'{winner_name} {verb} on {detail} ({winning_rank} vs. {losing_rank}).'
+
+    raise ValueError('Unequal row strengths have no deciding rank')
