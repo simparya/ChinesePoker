@@ -82,5 +82,28 @@ $('check').onclick=async()=>{
   finally{lock(false)}
 };
 $('deal').onclick=async()=>{if(token&&!revealed&&!confirm('Leave this arrangement and deal a new round?'))return;lock(true);$('status').textContent='Dealing and arranging the AI hands…';try{const d=await api('/api/new',{difficulty:$('difficulty').value});clearValidation();rows=d.rows;roundRules=d.rules||null;initialRows=snapshot(rows);history=[];token=d.token;picked=null;revealed=false;$('game').hidden=false;$('results').hidden=true;$('submit').hidden=false;$('instructions').textContent='Tap two cards to swap their positions. Undo reverses a change; Reset restores your legal starting arrangement.';render();$('status').textContent=`${d.difficulty} dealer · Your cards are ready.`}catch(e){$('status').textContent=e.message}finally{lock(false)}};
-$('submit').onclick=async()=>{lock(true);clearValidation();$('status').textContent='Checking your arrangement…';try{const d=await api('/api/submit',{token,rows:rows.map(r=>r.map(c=>c.id))});revealed=true;picked=null;clearValidation();render();$('submit').hidden=true;$('instructions').textContent='Round complete. Deal again to try a different hand.';$('status').textContent='Both hands revealed.';const result=$('results');result.replaceChildren();result.hidden=false;const panel=document.createElement('div');panel.className='panel';const won=d.score.comparisons[0].filter(v=>!v).length;panel.innerHTML=`<h2>${won >= 2 ? "You win the round" : "Dealer wins the round"}</h2><p class="result">You won ${won} of 3 rows</p><p>Dealer won ${d.score.dealer_wins} of 3 rows.</p>`;const table=document.createElement('table');table.innerHTML='<thead><tr><th>Row</th><th>Dealer</th><th>You</th><th>Result</th></tr></thead>';const tbody=document.createElement('tbody');names.forEach((n,i)=>{const tr=document.createElement('tr');[n,d.players[0].categories[i],d.players[1].categories[i],d.score.ties[0][i]?'Tie · dealer wins':d.score.comparisons[0][i]?'Dealer wins':'You win'].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.append(td)});tbody.append(tr)});table.append(tbody);panel.append(table);result.append(panel);d.players.forEach(p=>{const box=document.createElement('div');box.className='panel';const h=document.createElement('h2');h.textContent=p.name;box.append(h);p.rows.forEach((r,i)=>{const t=document.createElement('div');t.className='muted';t.textContent=`${names[i]} · ${p.categories[i]}`;box.append(t);const row=document.createElement('div');row.className='row';r.forEach(c=>row.append(card(c)));box.append(row)});result.append(box)});result.scrollIntoView({behavior:'smooth'})}catch(e){if(e.validation)showValidation(e.validation);$('status').textContent=e.message}finally{lock(false)}};
+function resultRows(result) {
+  const body = document.createElement('tbody');
+  names.forEach((name, index) => {
+    const row = document.createElement('tr');
+    const outcome = result.score.ties[0][index] ? 'Tie · dealer wins'
+      : result.score.comparisons[0][index] ? 'Dealer wins' : 'You win';
+    const cells = [name, result.players[0].categories[index], result.players[1].categories[index], outcome];
+    cells.forEach(value => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    });
+    const reason = result.row_explanations?.[index];
+    if (typeof reason === 'string' && reason) {
+      const explanation = document.createElement('div');
+      explanation.className = 'muted';
+      explanation.textContent = reason;
+      row.children[3].append(explanation);
+    }
+    body.append(row);
+  });
+  return body;
+}
+$('submit').onclick=async()=>{lock(true);clearValidation();$('status').textContent='Checking your arrangement…';try{const d=await api('/api/submit',{token,rows:rows.map(r=>r.map(c=>c.id))});revealed=true;picked=null;clearValidation();render();$('submit').hidden=true;$('instructions').textContent='Round complete. Deal again to try a different hand.';$('status').textContent='Both hands revealed.';const result=$('results');result.replaceChildren();result.hidden=false;const panel=document.createElement('div');panel.className='panel';const won=d.score.comparisons[0].filter(v=>!v).length;panel.innerHTML=`<h2>${won >= 2 ? "You win the round" : "Dealer wins the round"}</h2><p class="result">You won ${won} of 3 rows</p><p>Dealer won ${d.score.dealer_wins} of 3 rows.</p>`;const table=document.createElement('table');table.innerHTML='<thead><tr><th>Row</th><th>Dealer</th><th>You</th><th>Result</th></tr></thead>';table.append(resultRows(d));panel.append(table);result.append(panel);d.players.forEach(p=>{const box=document.createElement('div');box.className='panel';const h=document.createElement('h2');h.textContent=p.name;box.append(h);p.rows.forEach((r,i)=>{const t=document.createElement('div');t.className='muted';t.textContent=`${names[i]} · ${p.categories[i]}`;box.append(t);const row=document.createElement('div');row.className='row';r.forEach(c=>row.append(card(c)));box.append(row)});result.append(box)});result.scrollIntoView({behavior:'smooth'})}catch(e){if(e.validation)showValidation(e.validation);$('status').textContent=e.message}finally{lock(false)}};
 </script></html>
