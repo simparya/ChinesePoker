@@ -361,3 +361,80 @@ test('reveal shows each row reason beside its outcome and keeps the dealer tie l
   assert.deepEqual(rows.map(row => row.children[3].children[0].textContent), result.row_explanations);
   assert.equal(rows[2].children[3].children[0].innerHTML, '');
 });
+
+function roundDownloadLink(h) {
+  return h.elements.results.children[0]?.children.find(element => element.tagName === 'A');
+}
+
+function downloadedRound(link) {
+  assert.ok(link, 'A completed reveal exposes the export link');
+  assert.equal(link.download, 'triple-down-round.json');
+  assert.ok(link.href.startsWith('data:application/json;charset=utf-8,'));
+  return JSON.parse(decodeURIComponent(link.href.slice(link.href.indexOf(',') + 1)));
+}
+
+test('round export waits for a successful reveal and is removed when a new deal starts', async () => {
+  const h = harness();
+  assert.equal(roundDownloadLink(h), undefined);
+  await h.deal();
+  h.reply({valid: true, issues: []});
+  await h.elements.check.click();
+  assert.equal(roundDownloadLink(h), undefined);
+
+  h.reply({error: 'Middle is weaker than Front.', issues: ['Fix the arrangement'], order_rows: [0, 1]}, false);
+  await h.elements.submit.click();
+  assert.equal(roundDownloadLink(h), undefined);
+  assert.equal(h.elements.results.hidden, true);
+
+  h.reply(revealed());
+  await h.elements.submit.click();
+  assert.ok(roundDownloadLink(h));
+  await h.deal(dealt(13));
+  assert.equal(h.elements.results.hidden, true);
+  assert.equal(roundDownloadLink(h), undefined);
+});
+
+test('completed round JSON preserves public cards, rules and outcomes and excludes round tokens', async () => {
+  const h = harness();
+  const game = dealt();
+  game.token = 'test-only-arrangement-token';
+  game.rules.internal_note = 'test-only-rule-metadata';
+  await h.deal(game);
+  const result = revealed();
+  result.players[0].rows = dealt(13).rows;
+  result.players[1].rows[0][0].internal_note = 'test-only-card-metadata';
+  result.token = 'test-only-reveal-token';
+  result.score.player_wins = 1;
+  result.score.ties[0][0] = true;
+  result.row_explanations = ['Equal strengths — dealer wins.', 'A higher pair won.', 'The dealer had stronger trips.'];
+  h.reply(result);
+  await h.elements.submit.click();
+
+  const exportLink = roundDownloadLink(h);
+  const report = downloadedRound(exportLink);
+  assert.deepEqual(Object.keys(report).sort(), ['rows', 'rules', 'score', 'version']);
+  assert.equal(report.version, 1);
+  assert.deepEqual(report.rules, {five_of_a_kind: 'highest', duplicate_faces: 'allow', equal_rows_legal: true});
+  assert.deepEqual(report.score, {dealer_rows_won: 2, player_rows_won: 1});
+  assert.deepEqual(report.rows.map(({name, winner, tie, explanation}) => [name, winner, tie, explanation]), [
+    ['Front', 'dealer', true, 'Equal strengths — dealer wins.'],
+    ['Middle', 'player', false, 'A higher pair won.'],
+    ['Back', 'dealer', false, 'The dealer had stronger trips.'],
+  ]);
+  assert.deepEqual(report.rows.map(row => [row.dealer.cards.length, row.player.cards.length]), [[3, 3], [5, 5], [5, 5]]);
+  assert.deepEqual(report.rows.map(row => [row.dealer.category, row.player.category]), [
+    ['high card', 'high card'], ['pair', 'pair'], ['trips', 'trips'],
+  ]);
+  assert.deepEqual(report.rows[0].player.cards.slice(0, 2), [{id: 0, label: '2c-A'}, {id: 52, label: '2c-B'}]);
+  assert.deepEqual(report.rows[0].dealer.cards[0], {id: 13, label: '5d-A'});
+  assert.doesNotMatch(JSON.stringify(report), /test-only-/);
+  assert.deepEqual(h.calls.map(call => call.url), ['/api/new', '/api/submit']);
+});
+
+test('round exports from older reveal responses use null for missing explanations', async () => {
+  const h = harness();
+  await h.deal();
+  h.reply(revealed());
+  await h.elements.submit.click();
+  assert.deepEqual(downloadedRound(roundDownloadLink(h)).rows.map(row => row.explanation), [null, null, null]);
+});
