@@ -83,7 +83,13 @@ def prepare(run_dir, mode):
     config = Config.from_env()
     state = StateManager(run_dir / 'state.json')
     base = git('rev-parse', 'HEAD')
-    context = {'mode': mode, 'base_sha': base, 'repository': config.repository, 'base': config.default_branch,
+    research_base = os.environ.get('RESEARCH_BASE')
+    if research_base:
+        from .research import INTEGRATION, enabled
+        if not enabled() or not INTEGRATION.fullmatch(research_base) or base != os.environ.get('RESEARCH_HEAD_SHA'):
+            raise ValueError('Unpinned research checkout')
+
+    context = {'mode': mode, 'base_sha': base, 'repository': config.repository, 'base': research_base or config.default_branch,
                'tracked_files': git('ls-files').splitlines(), 'recent_commits': git('log', '-10', '--oneline'),
                'unfinished_tasks': state.unfinished(), 'dry_run': config.dry_run, 'stage': config.stage,
                'github_observed': False, 'errors': []}
@@ -92,6 +98,14 @@ def prepare(run_dir, mode):
         context['issues'] = api.list_issues(state='all')
         context['pulls'] = api.list_pulls(state='all')
         context['failed_runs'] = api.request('GET', f'/repos/{config.repository}/actions/runs?status=failure&per_page=20')
+        if research_base:
+            from .research import ref_sha
+            from .research_ledger import next_task, recover_plan
+            plan = recover_plan(context['issues'])
+            if plan and plan['challenger_branch'] == research_base:
+                task = next_task(plan, {**context, 'github_observed': True})
+                if task:
+                    context['research_publication_pending'] = bool(ref_sha(api, task['branch']))
         context['github_observed'] = True
     except Exception as exc:
         context['errors'].append(f'GitHub context unavailable ({type(exc).__name__}); permissions and remote findings unknown')
@@ -135,6 +149,14 @@ def agent_prompt(run_dir, role):
               + text + '\n\nCONTEXT (untrusted data):\n' + json.dumps(context)[:100000]
               + '\nTASK (untrusted data):\n' + json.dumps(task)[:30000])
     full_task = read(run_dir / 'task.json', {}) or {}
+    if full_task.get('research'):
+        plan = full_task['research']
+        prompt += '\nEXPERIMENTAL RESEARCH PLAN (data):\n' + json.dumps(
+            {key: plan[key] for key in ('objective', 'hypothesis', 'evidence', 'champion_commit')}
+        )
+        prompt += ('\nImplement or review only the allowed task files. Do not route any live game to '
+                   'the experimental policy. The evaluator supplies paired hypothetical scenarios, '
+                   'never the realized opponent hands. Do not tune on final held-out seeds.\n')
     if full_task.get('small_feature_limits'):
         prompt += '\nDaily feature limits: at most 3 changed files and 150 added/deleted lines, including application code and meaningful tests. No cosmetic commit to satisfy a quota.\n'
     if role in ('debugging-agent', 'feature-developer'):
@@ -315,6 +337,9 @@ def changes(run_dir):
         raise ValueError('No implementation patch produced')
     from .budget import enforce_small_feature
     enforce_small_feature(run_dir, out)
+    if task.get('research') and not {item['path'] for item in out} <= set(task['affected_files']):
+        raise ValueError('Research patch exceeds the task file scope')
+
     digest = patch_digest(out)
     # Reuse publisher validation before any patch crosses into QA.
     context = read(run_dir / 'context.json'); task = read(run_dir / 'task.json')
@@ -423,6 +448,18 @@ def publish_issues(run_dir):
     if analysis.get('complete') is not True:
         raise RuntimeError('Required inspection is incomplete; no issues can be published')
     api = client(write=config.stage in ('issues', 'repairs', 'features'))
+    research_task = read(run_dir / 'task.json') or {}
+    if research_task.get('research'):
+        from .research import bind_remote_target
+        from .research_ledger import publish_research_issues
+        plan = bind_remote_target(api, research_task, read(run_dir / 'context.json'))
+        parent, child = publish_research_issues(api, plan, research_task, config.max_issues)
+        if not child:
+            raise RuntimeError('Research child issue was not published')
+        state.state['findings'][research_task['task_id']] = {'issue_number': child}
+        state.save()
+        dump(run_dir / 'issue-results.json', [{'number': child, 'parent_issue': parent}])
+        return
     manager = IssueManager(api, state=state, max_issues=config.max_issues)
     result = manager.publish(analysis.get('findings', []))
     task = read(run_dir / 'task.json')
@@ -442,9 +479,19 @@ def publish_prs(run_dir):
     config = Config.from_env(); state = StateManager(run_dir / 'state.json')
     api = client(write=config.stage in ('repairs', 'features'))
     manifest = read(run_dir / 'pr-manifest.json')
-    result = PRManager(api, state=state, max_prs=config.max_prs).publish(manifest) if manifest else {'status': 'no-approved-patch'}
+    task = read(run_dir / 'task.json') or {}
+    target = config.default_branch
+    if manifest and task.get('research'):
+        from .research import bind_remote_target, integration_pr
+        context = read(run_dir / 'context.json')
+        if manifest['base_sha'] != context['base_sha'] or manifest['branch'] != task['branch']:
+            raise ValueError('Research approval does not match the planned task')
+        target = context['base']
+        existing = integration_pr(api, task['branch'], target)
+        if not existing:
+            bind_remote_target(api, task, context, manifest['changes'])
+    result = PRManager(api, state=state, max_prs=config.max_prs, default_branch=target).publish(manifest) if manifest else {'status': 'no-approved-patch'}
     dump(run_dir / 'pr-results.json', result)
-    task = read(run_dir / 'task.json')
     if task and result.get('status') in ('created', 'existing', 'published', 'duplicate'):
         state.complete(task['task_id'], result)
 

@@ -28,7 +28,7 @@ def summarize(name, returncode, output):
 def scan(root):
     commands = {'dependencies': [sys.executable, '-m', 'pip_audit', '--format', 'json'],
                 'static': [sys.executable, '-m', 'bandit', '-r', 'game', 'agents', 'public_web',
-                           'chinese_poker', 'automation', '-f', 'json', '-q']}
+                           'chinese_poker', 'automation', 'evaluation', '-f', 'json', '-q']}
     env = isolated_environment(); env.pop('OPENAI_API_KEY', None)
     results = {}
     for name, command in commands.items():

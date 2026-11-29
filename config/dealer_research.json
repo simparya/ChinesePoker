@@ -1,0 +1,291 @@
+[
+  {
+    "id": "pruning-reliability",
+    "objective": "Measure and reduce shortlist overhead and regret",
+    "hypothesis": "A smaller, deterministic diversity shortlist may reduce decision overhead while preserving row wins. The champion remains full legal-set Monte Carlo.",
+    "evidence": "The committed optimization pilot found zero same-sample pruning regret on four independent dealer hands, but shortlist selection took roughly 67–71 ms versus 2.6–3.2 ms for full decision evaluation. The pilot is too small to establish robustness. See outputs/results/optimization_summary.csv and docs/MILESTONES.md.",
+    "scores": {
+      "impact": 4,
+      "evidence": 5,
+      "feasibility": 5,
+      "reliability": 4,
+      "efficiency": 5
+    },
+    "tasks": [
+      {
+        "id": "day-1",
+        "title": "Characterize shortlist decisions against full search",
+        "description": "Add an experimental challenger entrypoint and small shared-scenario diagnostics for shortlist timing, candidate count and divergence from the full champion.",
+        "depends_on": [],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Use the same legal candidate source, mixture and sampled scenarios on both sides.",
+          "Record same-sample utility gap separately from paired realized row wins.",
+          "Exercise deterministic ties and duplicate-face copies without changing production imports."
+        ]
+      },
+      {
+        "id": "day-2",
+        "title": "Reduce experimental shortlist construction overhead",
+        "description": "Prototype a cheaper deterministic shortlist using existing strength arrays and preserving distinct front, middle and back allocation anchors.",
+        "depends_on": [
+          "day-1"
+        ],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Return only distinct legal candidate indices within a documented bound.",
+          "Retain the documented allocation anchors and deterministic tie ordering.",
+          "Demonstrate candidate selection on a fixed hand without claiming a speedup from unit-test timing."
+        ]
+      },
+      {
+        "id": "day-3",
+        "title": "Test score ambiguity and guard shortlist omissions",
+        "description": "Add a bounded fallback policy for ambiguous shortlist decisions. Assess missed strong alternatives on development scenarios only.",
+        "depends_on": [
+          "day-2"
+        ],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Use only the dealer hand and hypothetical shared scenarios.",
+          "Include a regression where omission of a strong legal alternative triggers the documented fallback.",
+          "Return a legal layout for both fallback and fast-path decisions."
+        ]
+      },
+      {
+        "id": "day-4",
+        "title": "Stratify development failures by opponent and deal",
+        "description": "Add development diagnostics that show paired harm by opponent population, duplicate-heavy hands and early rows.",
+        "depends_on": [
+          "day-3"
+        ],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Count independent deals as the evaluation unit when pooling populations.",
+          "Report adverse examples as well as wins, with seed and rule settings.",
+          "Access actual opponent layouts only after both policy decisions are complete."
+        ]
+      },
+      {
+        "id": "day-5",
+        "title": "Freeze the pruning challenger for paired review",
+        "description": "Document the bounded candidate and its remaining failure modes. Prepare an independent frozen evaluation design without peeking at the final sample.",
+        "depends_on": [
+          "day-4"
+        ],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "tests/test_research_candidate.py",
+          "docs/research/pruning-reliability.md"
+        ],
+        "acceptance_criteria": [
+          "Use a matched scenario budget and an explicit tail and latency guardrail.",
+          "Record the candidate entrypoint, expected failure modes and a reproduction command.",
+          "Keep production policy references unchanged and permit a negative result."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "sampling-ambiguity",
+    "objective": "Measure ranking stability under small Monte Carlo budgets",
+    "hypothesis": "A diagnostic measure of uncertainty in paired top-layout differences may identify decisions that benefit from spending a bounded extra scenario budget.",
+    "evidence": "The committed budget pilot reported held-out means of 6.1719, 6.2422 and 6.2891 for 4, 16 and 64 scenarios across four hands. This ordering is descriptive. Use development runs to measure where it holds. See docs/MILESTONES.md.",
+    "scores": {
+      "impact": 4,
+      "evidence": 4,
+      "feasibility": 4,
+      "reliability": 4,
+      "efficiency": 3
+    },
+    "tasks": [
+      {
+        "id": "day-1",
+        "title": "Measure paired layout ambiguity",
+        "description": "Implement deterministic diagnostics for the champion’s best and second-best candidate on shared scenario prefixes.",
+        "depends_on": [],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Report per-scenario differences for those two fixed layouts.",
+          "Include zero-gap and one-scenario boundary cases."
+        ]
+      },
+      {
+        "id": "day-2",
+        "title": "Prototype bounded uncertainty allocation",
+        "description": "Create an experimental entrypoint that consumes only prefixes of the provided sampled scenarios and adjusts how many to inspect.",
+        "depends_on": [
+          "day-1"
+        ],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Use only provided sampled tables.",
+          "Respect the upper scenario bound and return a legal arrangement."
+        ]
+      },
+      {
+        "id": "day-3",
+        "title": "Report decision stability by scenario budget",
+        "description": "Compare repeated development decisions as the sampling prefix grows.",
+        "depends_on": [
+          "day-2"
+        ],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Compare match rates and expected wins without using final held-out tables.",
+          "Show separately sampled seeds, budgets and counts."
+        ]
+      },
+      {
+        "id": "day-4",
+        "title": "Stress sample allocation under shifted opponents",
+        "description": "Assess whether the adaptive challenger is brittle across front-heavy and middle-heavy populations.",
+        "depends_on": [
+          "day-3"
+        ],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Keep opponent assignments paired and record all studied populations.",
+          "Report slower and weaker outcomes as well as improvements."
+        ]
+      },
+      {
+        "id": "day-5",
+        "title": "Preregister a fixed-budget comparison",
+        "description": "Document a fair latency and score comparison, including ambiguity and lower-tail failures.",
+        "depends_on": [
+          "day-4"
+        ],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "tests/test_research_candidate.py",
+          "docs/research/sampling-ambiguity.md"
+        ],
+        "acceptance_criteria": [
+          "Freeze the candidate parameters before evaluating final held-out deals.",
+          "Document seed separation and a reproducible command."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "opponent-shift",
+    "objective": "Measure adaptation under revealed opponent-policy shifts",
+    "hypothesis": "A modest forgetful update of the existing policy mixture may recover from opponent shifts faster without harming stationary performance materially.",
+    "evidence": "The committed adaptation pilot measured adaptive-minus-fixed gains of 0.0625 and 0.1250 rows in one short sequence per regime. These are hypotheses, not evidence of general improvement. See docs/MILESTONES.md.",
+    "scores": {
+      "impact": 4,
+      "evidence": 3,
+      "feasibility": 3,
+      "reliability": 4,
+      "efficiency": 3
+    },
+    "tasks": [
+      {
+        "id": "day-1",
+        "title": "Define observable adaptation inputs",
+        "description": "Add a development harness for stationary and shifted opponent sequences and prove the timing of permitted observations.",
+        "depends_on": [],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Score the decision before feeding revealed strengths to the profiler.",
+          "Keep each seed sequence reproducible."
+        ]
+      },
+      {
+        "id": "day-2",
+        "title": "Prototype bounded mixture forgetting",
+        "description": "Build a challenger experiment that derives its next mixture from prior revealed rows only.",
+        "depends_on": [
+          "day-1"
+        ],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Keep all mixture weights finite and normalized.",
+          "Test empty history, abrupt change and long stable history."
+        ]
+      },
+      {
+        "id": "day-3",
+        "title": "Compare adaptive decisions with a static policy",
+        "description": "Measure matched decisions without changing the production profiler or benchmark pool.",
+        "depends_on": [
+          "day-2"
+        ],
+        "affected_files": [
+          "agents/research_candidate.py",
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Keep the benchmark entrypoint legal on static input and stateful experiments separate.",
+          "Use unobserved actual cards only in after-decision scoring."
+        ]
+      },
+      {
+        "id": "day-4",
+        "title": "Measure adaptation across independent sequences",
+        "description": "Report across independent sequences, grouped by shift direction, stationary behavior and lower tail.",
+        "depends_on": [
+          "day-3"
+        ],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py"
+        ],
+        "acceptance_criteria": [
+          "Use sequence units for aggregate uncertainty instead of correlated rounds.",
+          "Identify failure cases and compute latency distribution."
+        ]
+      },
+      {
+        "id": "day-5",
+        "title": "Document limits of adaptive evidence",
+        "description": "Record the differences between the static paired benchmark and the sequential adaptation experiment.",
+        "depends_on": [
+          "day-4"
+        ],
+        "affected_files": [
+          "evaluation/research_experiments.py",
+          "tests/test_research_candidate.py",
+          "docs/research/opponent-shift.md"
+        ],
+        "acceptance_criteria": [
+          "Do not infer sequential improvement from a static benchmark.",
+          "Specify independent follow-up evaluation before any adoption."
+        ]
+      }
+    ]
+  }
+]

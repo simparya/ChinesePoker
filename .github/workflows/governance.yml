@@ -1,7 +1,7 @@
 name: Workflow and PR governance
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'research/**']
     types: [opened, reopened, synchronize, edited, ready_for_review]
   merge_group:
     types: [checks_requested]

@@ -23,6 +23,11 @@ env:
   AI_MAX_AGENT_CALLS: ${{ vars.AI_MAX_AGENT_CALLS || '3' }}
   AI_DAILY_MAX_AGENT_CALLS: ${{ vars.AI_DAILY_MAX_AGENT_CALLS || '1' }}
   AI_DAILY_FEATURES: ${{ vars.AI_DAILY_FEATURES || 'false' }}
+  AI_RESEARCH_MODE: ${{ vars.AI_RESEARCH_MODE || 'false' }}
+  AI_RESEARCH_WEEKLY_CALLS: ${{ vars.AI_RESEARCH_WEEKLY_CALLS || '0' }}
+  AI_RESEARCH_MAX_DAILY_CENTS: ${{ vars.AI_RESEARCH_MAX_DAILY_CENTS || '0' }}
+  AI_RESEARCH_MAX_WEEKLY_CENTS: ${{ vars.AI_RESEARCH_MAX_WEEKLY_CENTS || '0' }}
+  AI_RESEARCH_CALL_CENTS: ${{ vars.AI_RESEARCH_CALL_CENTS || '0' }}
   AI_WEEKLY_MAX_AGENT_CALLS: ${{ vars.AI_WEEKLY_MAX_AGENT_CALLS || '3' }}
   AI_AGENT_TIMEOUT_MINUTES: ${{ vars.AI_AGENT_TIMEOUT_MINUTES || '5' }}
   AI_AUTOMATION_REPOSITORY: ${{ github.repository }}
@@ -37,12 +42,19 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
+      issues: read
     outputs:
       due: ${{ steps.gate.outputs.due }}
       dry_run: ${{ steps.gate.outputs.dry_run }}
       stage: ${{ steps.gate.outputs.stage }}
       key_available: ${{ steps.gate.outputs.key_available }}
-      base_sha: ${{ steps.base.outputs.sha }}
+      base_sha: ${{ steps.research-base.outputs.research_base_sha || steps.base.outputs.sha }}
+      main_sha: ${{ steps.base.outputs.sha }}
+      research_base: ${{ steps.research-base.outputs.research_base }}
+      research_week: ${{ steps.research-base.outputs.research_week }}
+      champion_sha: ${{ steps.research-base.outputs.champion_sha }}
+      research_evaluate: ${{ steps.research-base.outputs.research_evaluate }}
       agent_timeout_minutes: ${{ steps.gate.outputs.agent_timeout_minutes }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -51,6 +63,13 @@ jobs:
         persist-credentials: false
     - id: base
       run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    - name: Resolve the reviewed research branch from the default checkout
+      id: research-base
+      if: vars.AI_RESEARCH_MODE == 'true' && vars.AI_AUTOMATION_ENABLED == 'true' && inputs.mode == 'daily' && vars.AI_AUTOMATION_STAGE == 'features'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RESEARCH_MAIN_SHA: ${{ steps.base.outputs.sha }}
+      run: python -m automation.research resolve --mode daily --run-dir .ai-research
     - id: gate
       env:
         EVENT_NAME: ${{ github.event_name }}
@@ -109,6 +128,10 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
+        RESEARCH_BASE: ${{ needs.gate.outputs.research_base }}
+        RESEARCH_WEEK: ${{ needs.gate.outputs.research_week }}
+        RESEARCH_CHAMPION_SHA: ${{ needs.gate.outputs.champion_sha }}
+        RESEARCH_HEAD_SHA: ${{ needs.gate.outputs.base_sha }}
       run: |
         python -m automation.orchestrator restore --mode '${{ inputs.mode }}' --run-dir .ai-run
         python -m automation.orchestrator prepare --mode '${{ inputs.mode }}' --output .ai-run
@@ -121,6 +144,10 @@ jobs:
         AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
         AI_MANUAL_ALLOW_PAID: ${{ inputs.allow_paid_ai }}
         AI_FORCE_RETRY: ${{ inputs.force_ai }}
+        RESEARCH_BASE: ${{ needs.gate.outputs.research_base }}
+        RESEARCH_WEEK: ${{ needs.gate.outputs.research_week }}
+        RESEARCH_CHAMPION_SHA: ${{ needs.gate.outputs.champion_sha }}
+        RESEARCH_HEAD_SHA: ${{ needs.gate.outputs.base_sha }}
       run: python -m automation.budget decide --mode '${{ inputs.mode }}' --run-dir .ai-run
     - name: Persist budget reservation before any paid call
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -137,6 +164,7 @@ jobs:
         retention-days: 30
     outputs:
       run_ai: ${{ steps.decide.outputs.run_ai }}
+      work_kind: ${{ steps.decide.outputs.work_kind }}
       role: ${{ steps.decide.outputs.role }}
       allow_implementation: ${{ steps.decide.outputs.allow_implementation }}
   analyze:
@@ -172,6 +200,7 @@ jobs:
           exit 1
         fi
     - name: One bounded triage or feature-planning call
+      if: needs.checks.outputs.work_kind != 'research'
       uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec
       timeout-minutes: ${{ fromJSON(needs.gate.outputs.agent_timeout_minutes) }}
       with:
@@ -212,10 +241,11 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
-        ref: ${{ needs.gate.outputs.base_sha }}
+        ref: ${{ needs.gate.outputs.main_sha }}
         persist-credentials: false
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
@@ -427,10 +457,11 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: read
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
-        ref: ${{ needs.gate.outputs.base_sha }}
+        ref: ${{ needs.gate.outputs.main_sha }}
         persist-credentials: false
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
@@ -454,6 +485,7 @@ jobs:
       with:
         include-hidden-files: true
         name: ai-pr-results
+        overwrite: true
         path: |
           .ai-input/pr-results.json
           .ai-input/pr-state.json
@@ -517,6 +549,7 @@ jobs:
       with:
         include-hidden-files: true
         name: ai-reports
+        overwrite: true
         path: |
           .ai-run/*report.md
           .ai-run/report.json
@@ -526,5 +559,100 @@ jobs:
       with:
         include-hidden-files: true
         name: ai-state
+        overwrite: true
         path: .ai-run/state.json
         retention-days: 90
+  research-plan:
+    needs: [gate, checks]
+    if: vars.AI_RESEARCH_MODE == 'true' && inputs.mode == 'weekly' && needs.gate.outputs.due == 'true' && needs.gate.outputs.stage == 'features'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: read
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        ref: ${{ needs.gate.outputs.main_sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: ai-context
+        path: .ai-run
+    - name: Select and persist the weekly objective without model calls
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RESEARCH_MAIN_SHA: ${{ needs.gate.outputs.main_sha }}
+        AI_AUTOMATION_DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && !inputs.allow_paid_ai) && 'true' || needs.gate.outputs.dry_run }}
+      run: python -m automation.research plan --mode weekly --run-dir .ai-research --checks-dir .ai-run
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ai-research-plan
+        path: .ai-research/
+        include-hidden-files: true
+        retention-days: 90
+  research-evaluation:
+    needs: [gate, checks]
+    if: vars.AI_RESEARCH_MODE == 'true' && inputs.mode == 'daily' && needs.gate.outputs.due == 'true' && needs.gate.outputs.research_evaluate == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        ref: ${{ needs.gate.outputs.main_sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r requirements.txt
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: ai-context
+        path: .ai-run
+    - name: Compare pinned revisions without repository credentials
+      env:
+        RESEARCH_BASE: ${{ needs.gate.outputs.research_base }}
+        RESEARCH_WEEK: ${{ needs.gate.outputs.research_week }}
+        RESEARCH_CHAMPION_SHA: ${{ needs.gate.outputs.champion_sha }}
+        RESEARCH_HEAD_SHA: ${{ needs.gate.outputs.base_sha }}
+        AI_RESEARCH_SMOKE_DEALS: ${{ vars.AI_RESEARCH_SMOKE_DEALS || '3' }}
+        AI_RESEARCH_SMOKE_BUDGET: ${{ vars.AI_RESEARCH_SMOKE_BUDGET || '4' }}
+        AI_RESEARCH_SMOKE_SECONDS: ${{ vars.AI_RESEARCH_SMOKE_SECONDS || '180' }}
+      run: python -m automation.research benchmark --mode daily --run-dir .ai-research --checks-dir .ai-run
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ai-research-benchmark
+        path: .ai-research/
+        include-hidden-files: true
+        retention-days: 90
+  research-integration:
+    needs: [gate, research-evaluation]
+    if: needs.gate.outputs.dry_run == 'false' && needs.gate.outputs.stage == 'features' && (github.event_name == 'schedule' || inputs.allow_paid_ai)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        ref: ${{ needs.gate.outputs.main_sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: ai-research-benchmark
+        path: .ai-research
+    - name: Open a draft integration PR for human review
+      env:
+        GH_TOKEN: ${{ github.token }}
+        AI_AUTOMATION_DRY_RUN: 'false'
+        RESEARCH_BASE: ${{ needs.gate.outputs.research_base }}
+        RESEARCH_WEEK: ${{ needs.gate.outputs.research_week }}
+        RESEARCH_CHAMPION_SHA: ${{ needs.gate.outputs.champion_sha }}
+        RESEARCH_HEAD_SHA: ${{ needs.gate.outputs.base_sha }}
+      run: python -m automation.research integration --mode daily --run-dir .ai-research

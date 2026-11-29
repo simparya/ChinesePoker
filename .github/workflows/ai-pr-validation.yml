@@ -1,7 +1,7 @@
 name: PR quality checks
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'research/**']
   workflow_dispatch:
 permissions:
   contents: read
