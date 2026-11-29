@@ -69,6 +69,16 @@ def test_completed_but_rejected_evaluation_is_still_consumed(evidence, target, f
     assert decision['evaluation']['seed'] == report['seed']
 
 
+@pytest.mark.parametrize('week', ['２０２６-48', '2026-٤٨'])
+def test_research_week_rejects_unicode_digit_aliases(evidence, week):
+    report, registration, qa = evidence
+    registration['research_week'] = week
+    decision = assess(report, registration, qa)
+    assert decision['status'] == 'retain_champion'
+    assert decision['evaluation'] is None
+    assert decision['reasons'] == ['Research week must use YYYY-WW']
+
+
 def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_path, monkeypatch, capsys):
     import json
     import sys
@@ -81,14 +91,39 @@ def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_pat
         path = tmp_path / name
         path.write_text(json.dumps(data))
         arguments.extend(['--' + name, str(path)])
-    state = tmp_path / 'state.json'
+    state = tmp_path / 'shared' / 'promotion' / 'state.json'
     arguments.extend(['--state', str(state)])
+    monkeypatch.setattr(sys, 'argv', arguments)
+    with pytest.raises(SystemExit, match='1'):
+        main()
+    assert not state.parent.exists()
+    capsys.readouterr()
     monkeypatch.setattr(sys, 'argv', [*arguments, '--new-state'])
     with pytest.raises(SystemExit, match='1'):
         main()
     assert json.loads(capsys.readouterr().out)['status'] == 'retain_champion'
     assert len(json.loads(state.read_text())['heldout_evaluations']) == 1
+    assert not state.with_suffix('.json.lock').exists()
     monkeypatch.setattr(sys, 'argv', arguments)
     with pytest.raises(SystemExit, match='1'):
         main()
     assert 'already been consumed' in capsys.readouterr().out
+
+
+def test_cli_reports_existing_lock_and_leaves_it_intact(tmp_path, monkeypatch, capsys):
+    import sys
+    from automation.research_promotion import main
+
+    state = tmp_path / 'state.json'
+    lock = state.with_suffix('.json.lock')
+    lock.write_text('another run owns this lock')
+    monkeypatch.setattr(sys, 'argv', ['research_promotion', '--report', 'unused.json',
+                                     '--registration', 'unused.json', '--qa', 'unused.json',
+                                     '--state', str(state), '--new-state'])
+    with pytest.raises(SystemExit, match='1'):
+        main()
+    error = capsys.readouterr().err
+    assert str(lock) in error
+    assert 'only after confirming no other run is active' in error
+    assert lock.read_text() == 'another run owns this lock'
+    assert not state.exists()

@@ -44,7 +44,7 @@ def check_registration(report, registration):
     require(isinstance(rules, dict) and Rules(**rules).metadata() == rules,
             'Record all rule settings explicitly')
     week = registration['research_week']
-    match = re.fullmatch(r'(\d{4})-(\d{2})', week)
+    match = re.fullmatch(r'([0-9]{4})-([0-9]{2})', week)
     require(match, 'Research week must use YYYY-WW')
     date.fromisocalendar(int(match[1]), int(match[2]), 1)
     for key in ('champion_sha', 'challenger_sha', 'referee_sha'):
@@ -134,7 +134,13 @@ def main():
     path = args.state.resolve()
     lock = path.with_name(path.name + '.lock')
     try:
-        lock.touch(exist_ok=False)
+        if args.new_state:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            lock.touch(exist_ok=False)
+        except FileExistsError:
+            parser.exit(1, f'Ledger lock already exists at {lock}. '
+                        'Remove it only after confirming no other run is active.\n')
         try:
             require(path.exists() != args.new_state, 'Use the existing ledger or explicitly initialize a new one')
             state = StateManager(path)
