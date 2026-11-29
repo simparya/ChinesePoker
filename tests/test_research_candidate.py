@@ -28,7 +28,8 @@ def test_shortlist_resolves_ties_reproducibly_and_keeps_both_physical_copies():
 
 def test_diagnostic_keeps_sampled_regret_separate_from_realized_delta():
     rules = Rules(five_of_a_kind='highest', duplicate_faces='forbid_within_row', equal_rows_legal=False)
-    report = research_experiments.compare_shortlist(deals=3, budget=3, seed=9182, rules=rules)
+    options = dict(deals=3, budget=3, seed=9182, rules=rules)
+    report = research_experiments.compare_shortlist(**options)
     assert report['purpose'] == 'development'
     assert report['rules'] == rules.metadata()
     assert report['deals'] == len(report['comparisons']) == 3
@@ -47,3 +48,10 @@ def test_diagnostic_keeps_sampled_regret_separate_from_realized_delta():
     for population, delta in deltas.items():
         assert delta == sum(row['shortlist']['realized_rows_won'][population]
                             - row['full']['realized_rows_won'][population] for row in report['comparisons']) / report['deals']
+
+    repeated = research_experiments.compare_shortlist(**options)
+    for result in (report, repeated):
+        for row in result['comparisons']:
+            for policy in ('full', 'shortlist'):
+                del row[policy]['optimizer_seconds']
+    assert report == repeated
