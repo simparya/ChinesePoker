@@ -196,12 +196,24 @@ def mode_config(config, mode, env=None):
 
 def decide(run_dir, mode):
     config = mode_config(Config.from_env(), mode); state = StateManager(run_dir / 'state.json')
-    decision = choose_run(core.read(run_dir / 'checks.json'), state.state, config, mode,
-                          key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
-                          manual=os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',
-                          allow_paid_ai=boolean(os.environ.get('AI_MANUAL_ALLOW_PAID'), False),
-                          force=boolean(os.environ.get('AI_FORCE_RETRY'), False),
-                          daily_features=boolean(os.environ.get('AI_DAILY_FEATURES'), False))
+    from . import research
+    context = core.read(run_dir / 'context.json', {})
+    if research.enabled():
+        if (run_dir / 'restore-warning.json').exists():
+            context['github_observed'] = False
+        decision = research.decision(
+            context, core.read(run_dir / 'checks.json'), state, config, mode,
+            key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
+            manual=os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',
+            allow_paid=boolean(os.environ.get('AI_MANUAL_ALLOW_PAID'), False),
+        )
+    else:
+        decision = choose_run(core.read(run_dir / 'checks.json'), state.state, config, mode,
+                              key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
+                              manual=os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',
+                              allow_paid_ai=boolean(os.environ.get('AI_MANUAL_ALLOW_PAID'), False),
+                              force=boolean(os.environ.get('AI_FORCE_RETRY'), False),
+                              daily_features=boolean(os.environ.get('AI_DAILY_FEATURES'), False))
     state.save(); core.dump(run_dir / 'budget.json', decision)
     context = core.read(run_dir / 'context.json')
     checks = core.read(run_dir / 'checks.json')
@@ -215,12 +227,22 @@ def decide(run_dir, mode):
                      'Propose actionable evidence or three useful scoped features; no implementation in this call. Keep summary under 1500 characters.\n')
         if decision['work_kind'] == 'feature' and mode == 'daily':
             stream.write('DAILY FEATURE: select a small useful application improvement, at most 3 files and 150 added/deleted lines including tests. Require application code and a meaningful regression test. Avoid existing Issues/PRs and cosmetic activity solely to create a commit. If nothing suitable exists, return blocked.\n')
-    core.outputs(run_ai=decision['run_ai'], role=decision['role'], allow_implementation=decision['allow_implementation'])
+    core.outputs(run_ai=decision['run_ai'], role=decision['role'], allow_implementation=decision['allow_implementation'], work_kind=decision['work_kind'])
     return decision
 
 
 def aggregate(run_dir, mode):
     decision = core.read(run_dir / 'budget.json'); role = decision['role']
+    if decision.get('work_kind') == 'research':
+        task = decision.get('research_task') if decision.get('allow_implementation') else None
+        result = {'agents': {}, 'findings': [], 'features': [], 'complete': bool(task), 'errors': []}
+        core.dump(run_dir / 'analysis.json', result)
+        core.dump(run_dir / 'task.json', task)
+        if task:
+            core.agent_prompt(run_dir, task['role'])
+        core.outputs(has_task=bool(task), coding_role=task['role'] if task else '')
+        return result
+
     output = core.read(run_dir / 'outputs' / (role + '.json'))
     validate_agent_output(output, role)
     findings = reproduce_findings([f for f in output['findings'] if not f['sensitive']], core.ROOT)

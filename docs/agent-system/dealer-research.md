@@ -1,0 +1,119 @@
+# Dealer research cycle
+
+Dealer research adds an opt-in use for the existing budget workflow. The numerical agents choose arrangements. Codex engineering roles propose or implement changes to the research code and review those changes in a separate job. The champion is the four-player, full legal-set Monte Carlo policy in [agents/orchestrator.py](../../agents/orchestrator.py). Experimental changes use a dedicated entrypoint and stay outside production imports until a maintainer explicitly reviews a promotion.
+
+## Audit and first objective
+
+The engine uses 104 physical cards, 13 per player and rows of 3, 5 and 5. The dealer competes with three opponents for nine comparisons. A row tie counts for the dealer, and there is no overall tie under this odd-numbered objective. The primary measure is mean comparisons won out of nine. The fraction of games with at least five wins, row-specific wins, lower-tail performance, duplicate-heavy results, population effects, latency and memory are separate measures. The provisional competition configuration is the source of rule settings. [Rules file](../../config/rules.yaml) · [Poker QA invariants](../qa/poker-invariants.md)
+
+The exhaustive searcher generates legal layouts. The optimizer evaluates expected row wins on sampled opponent ranks using empirical cumulative distributions. The tradeoff evaluator optionally constructs a diverse shortlist. The simulator samples physical opponent cards without replacement from the deck remaining after excluding the dealer's cards. The profiler learns from revealed strength summaries. The rule distiller and training code produce lightweight policies that the paired tournament compares with the Monte Carlo incumbent. [Strategy pipeline](../../README.md) · [Existing benchmark experiments](../../evaluation/experiments.py)
+
+The historic optimization pilot saw no same-sample pruning regret on four independent dealer hands. Making a shortlist took about 67–71 ms in the decision measurement, compared with 2.6–3.2 ms for the full method, excluding scenario simulation and shared enumeration. This justifies investigating overhead and downside on more deals. Four hands cannot establish equal playing strength, and the historic timing is machine-specific. [Pilot evidence](../../outputs/results/optimization_summary.csv) · [Milestone limitations](../MILESTONES.md)
+
+The first objective is **measure and reduce shortlist overhead and regret**. It ranks ahead of sample-allocation and opponent-shift diagnostics using the committed scores for impact (35%), evidence (25%), feasibility (15%), reliability (15%) and efficiency (10%). Scores prioritize work rather than predict improvements. Record sampled regret separately from realized row outcomes. An inconclusive or negative result keeps the champion. [Research proposal catalog](../../config/dealer_research.json)
+
+## Operating schedule
+
+Both entrypoints use Indianapolis local time, including daylight saving time, and the existing shared concurrency group. The existing weekly window is Sunday at 10 a.m. and the daily window is 8 a.m. GitHub Actions can delay schedules. Sunday planning opens a durable parent record with the selected objective, pinned champion commit, integration branch and ordered deliverables. A daily draft uses the current integration tip after the preceding changes are human-merged. GitHub Issues and pull requests record what already exists. Review and retry blockers stop dependent tasks. Missed tasks can resume when the scheduler, budget and review state allow.
+
+| Local day | Initial objective | Acceptance evidence |
+| --- | --- | --- |
+| Sunday | Freeze the champion and plan five increments | Verified plan marker and reference commit |
+| Monday | Characterize full and shortlist decisions on shared samples | Reproducible candidate count, timing and divergence tests |
+| Tuesday | Prototype cheaper deterministic candidate selection | Legal, bounded shortlist with retained allocation anchors |
+| Wednesday | Add and test a bounded fallback for uncertain choices | A development regression triggers the fallback without hidden information |
+| Thursday | Compare population and duplicate-heavy downside | Paired deal-level results that include adverse cases |
+| Friday | Freeze and document the experimental candidate | Preregisterable design, reproduction instructions and known failure modes |
+| Saturday | Run a paired evaluation of the integrated candidate | Exact revision smoke report and an experimental integration draft for independent review |
+
+The coordinator's planning, prioritization and recovery checks are deterministic. The existing coding agent receives one narrow strategic task, and the existing independent reviewer owns algorithm, poker-domain and adversarial checks. The separate local benchmark measures both policies and the promotion reviewer applies a predeclared statistical gate. The scoped publisher records the approved patch and opens a draft. The parent issue keeps the plan across runner terminations. The weekly branch and PR merges are the durable evidence of implementation progress. The parent lists all daily subtasks. Individual child issues open when their tasks become eligible, within the existing issue creation cap. The existing Actions state artifacts cache retries and planning reservations. Retain them across the budget window and inspect the run records if budget history cannot be recovered. These are distinct responsibilities. Hosted research does not launch a separate paid process for each specialist. [Existing QA protocol](../qa/agent-network.md)
+
+The experimental path should be implemented in `agents/research_candidate.py`, with a `decide(layouts, mixture, rng, sampled)` entrypoint returning a decision with `layout` and `candidate_count`. A task may also use `evaluation/research_experiments.py`, focused `tests/test_research_candidate*.py` cases and Markdown notes under `docs/research/`. A human integrates daily work into the weekly branch and reviews any integration PR into `main`. Research history, tests and negative results can land while the incumbent remains active.
+
+## Benchmark and reporting
+
+From a clean committed referee checkout containing the benchmark, fetch the exact revisions. Use a new output path. A baseline comparison can use the same audited revision for both sides and compare `full` with `pruned`. That comparison changes only the strategy option. For a weekly proposal, use the pinned champion and the merged experimental candidate as distinct revisions.
+
+```sh
+python -m evaluation.research \
+  --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" \
+  --challenger-method pruned --purpose smoke --deals 3 --budget 4 \
+  --seed 82001 --max-seconds 180 --output /tmp/paired-smoke.json
+```
+
+The referee records the rules, dependency versions, revisions, population names, timing, memory, seed and manifest digest. Each decision process receives the dealer hand and shared hypothetical ranks. The actual opponent cards and layouts stay with the referee until scoring. Run the benchmark with reviewed policies. The worker subprocess shares the runner’s OS identity. A hostile policy could inspect the runner and compromise held-out secrecy. Use a separate OS sandbox for code outside that trust boundary. The same physical table and opponent layouts score both decisions. Legal layouts and card conservation are mandatory. The confidence interval uses one paired observation per independent deal after averaging that deal's population results. Repeated opponents and row outcomes do not increase the independent sample size.
+
+The static frozen pool contains a reference mix of random, greedy and balanced opponents, a row-focused mix and a Monte Carlo population. The separate adaptation benchmark handles chronological revealed-strength updates. Analyze that experiment by independent sequence when estimating uncertainty. A static matchup cannot establish the value of online adaptation. Keep an evolving development pool for diagnostics. Freeze final opponent pools and seeds before the held-out run, and separate any learner's training data from that final evaluation.
+
+The built-in benchmark defaults to three independent deals and four scenarios per decision, with a 180-second time cap. It enforces maximums of 64 deals, 24 scenarios per decision and 900 seconds. Set `AI_RESEARCH_SMOKE_DEALS`, `AI_RESEARCH_SMOKE_BUDGET` and `AI_RESEARCH_SMOKE_SECONDS` to configure the hosted trial within those bounds. The integration PR records the report design and metrics for durable review. Smoke runs are engineering validation. Measure playing strength with an independently preregistered held-out design and a fresh seed. Commits align exact inputs for reproducibility, but timings and peak memory can vary with the runner.
+
+## Advisory promotion
+
+Before scoring final held-out data, freeze the champion and challenger SHAs, rules, seed, sample size, budget, populations and decision thresholds. Keep the registration in a durable record and keep the final seed unavailable to development. Set an independent minimum of at least 30 deals and consider whether the supported maximum yields adequate precision for the effect of interest. Record one designated final experiment per research week and keep its identities in the durable ledger, including negative or inconclusive results. Design candidate selection, development tuning and repeated comparisons before the final run. More than one formal promotion comparison requires an independently reviewed multiplicity plan.
+
+A registration record uses this shape. Replace all example values with the actual preregistration. Use the values established by a smoke run in the same referee environment for the methods, opponent design and environment fields. Use a separate, fresh seed for the final run.
+
+```json
+{
+  "version": 1,
+  "research_week": "2026-49",
+  "champion_sha": "<full commit SHA>",
+  "challenger_sha": "<full commit SHA>",
+  "referee_sha": "<full commit SHA>",
+  "methods": {"champion": "full", "challenger": "experimental"},
+  "rules": {"five_of_a_kind": "forbidden", "duplicate_faces": "allow", "equal_rows_legal": true},
+  "seed": 90231,
+  "deals": 40,
+  "budget": 16,
+  "opponent_mc_budget": 4,
+  "opponent_policies": {
+    "reference": ["random", "greedy", "balanced"],
+    "row_focused": ["front", "middle", "balanced"],
+    "monte_carlo": ["mc", "mc", "mc"]
+  },
+  "hypothetical_mixture": {"random": 0.2, "greedy": 0.2, "balanced": 0.2, "front": 0.2, "middle": 0.2},
+  "environment": {
+    "python": "<exact version>",
+    "platform": "<exact runner>",
+    "dependencies": {"numpy": "<version>", "scipy": "<version>", "PyYAML": "<version>"}
+  },
+  "populations": ["reference", "row_focused", "monte_carlo"],
+  "promotion": {
+    "min_deals": 40,
+    "min_effect": 0.1,
+    "max_population_loss": 0.25,
+    "max_tail_loss": 0,
+    "max_latency_ratio": 1.25,
+    "max_p95_latency_seconds": 2
+  }
+}
+```
+
+Run the same benchmark with `--purpose heldout`, the registered values and `--challenger-method experimental` for a candidate entrypoint. Independent QA supplies a JSON record with `challenger_sha`, `independent_review`, `checks_passed` and `no_hidden_information`. Preserve supporting review and test records separately. Run:
+
+```sh
+python -m automation.research_promotion --report final-report.json \
+  --registration registration.json --qa independent-qa.json --state /durable/qa/research-ledger.json
+```
+
+Use `--new-state` only to initialize a new authorized ledger. The local ledger requires durable storage and backup independent of a runner or ephemeral artifact. Coordinate one trusted ledger per project. The advisory CLI verifies the registered fields and records against that ledger. It cannot establish registration time or coordinate separate copies. A registered run consumes its holdout identity even if it fails the statistical gate. An eligible result means positive paired evidence, passed review and guardrails, and readiness for human consideration. It does not change Git refs, application settings or the live policy. The statistical gate ships as a companion change to the scheduling pipeline. If a separately approved production promotion regresses, review and revert that promotion commit to restore the previous pinned champion.
+
+## Activation and resource limits
+
+Review the research and governance changes before enabling scheduling. Use the existing rollout and budget settings. A scheduling or dispatch failure, an open daily PR, unavailable provider access or an exhausted budget can leave a day without a commit. Keep required status checks and merge review in repository branch rules. [Setup](setup.md) · [Existing call controls](cost-saving.md) · [Branch governance](governance.md)
+
+1. In **Settings → Secrets and variables → Actions → Variables**, set `AI_RESEARCH_MODE=true`, `AI_AUTOMATION_ENABLED=true` and `AI_AUTOMATION_STAGE=features`. Keep `AI_AUTOMATION_DRY_RUN=true` and the research cost limits at zero during setup. Research defaults to off.
+2. Use **Actions → Weekly AI development → Run workflow** and leave the paid-AI checkbox clear. Review the `ai-research-plan` artifact and baseline checks. Verify the champion SHA, task scopes, integration branch and existing issue status before activating publishing.
+3. To allow live planning and drafts at the existing scheduled windows, set `AI_AUTOMATION_DRY_RUN=false`. Hosted implementation also needs the existing `OPENAI_API_KEY` secret, at least two allowed calls in both `AI_MAX_AGENT_CALLS` and `AI_DAILY_MAX_AGENT_CALLS`, and positive research limits listed below. An eligible manual run requires the existing explicit paid opt-in. The same opt-in permits live manual plan or integration publication even though those stages use no model call.
+4. Verify that the repository allows the workflow's scoped token to create Issues and draft PRs, and can create the dedicated research refs. Retain human merge review on the weekly branch and `main`. Check the first live run's branch, issue, PR and test records. Repository or organization policy may require a human to authorize checks for PRs opened by the workflow token.
+
+| Research variable | Reservation behavior |
+| --- | --- |
+| `AI_RESEARCH_WEEKLY_CALLS` | Weekly Codex call allowance. A full five-task week would reserve at least ten calls. |
+| `AI_RESEARCH_CALL_CENTS` | Positive estimated cents per hosted call, selected according to the configured model and observed usage. |
+| `AI_RESEARCH_MAX_DAILY_CENTS` | Daily estimated spend allowance. Must cover two estimated calls for any implementation. |
+| `AI_RESEARCH_MAX_WEEKLY_CENTS` | Weekly estimated spend allowance. All planned reservations count, including failures. |
+
+Planning, evaluation and reporting use deterministic Python. An eligible research task reserves two calls for coding and independent review. Positive dollar estimates are required before eligibility, and each variable defaults to zero. The recorded cents are reservation estimates. Actual spend depends on the model, token usage and provider billing, and the current action does not expose a guaranteed dollar cap. Apply provider-side controls before paid activation. GitHub Actions minutes can carry separate charges. Dry run controls publication. To ensure zero paid calls, keep the research limits or the master cap at zero.
+
+If PR publication fails after creating a branch, rerun only the failed publication jobs on the original workflow run to reuse its approved artifact. The publisher checks that the branch contains the exact approved files on the same parent commit. New daily runs pause when they see the unpublished branch. If the artifact has expired or the ref has changed, a maintainer must review and recover the original patch and branch before resuming. Resolve the blocker while keeping the frozen champion and holdout intact. Keep incomplete objectives visible instead of relaunching duplicate Issues or advancing dependent tasks. The current catalog contains three evidence-backed objectives. Planning reports that the backlog is exhausted when they are all consumed. Add proposals grounded in reviewed weekly reports as new evidence accumulates.

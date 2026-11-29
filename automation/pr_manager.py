@@ -1,5 +1,6 @@
 """Publish exact QA-approved text changes through Git data APIs, never a shell."""
 import base64
+import hashlib
 from .github_client import GitHubError
 from .validation import validate_manifest
 
@@ -15,8 +16,13 @@ class PRManager:
         branch = manifest['branch']
         key = branch + ':' + manifest['patch_sha256']
         prefix = f'/repos/{self.client.repository}'
-        existing = self.client.list_pulls(state='all')
-        previous = next((pr for pr in existing if pr.get('head', {}).get('ref') == branch), None)
+        research = branch.startswith('research/')
+        if research:
+            from .research import integration_pr
+            previous = integration_pr(self.client, branch, self.default_branch)
+        else:
+            previous = next((pr for pr in self.client.list_pulls(state='all')
+                             if pr.get('head', {}).get('ref') == branch), None)
         if previous:
             return {'status': 'duplicate', 'number': previous['number'], 'url': previous.get('html_url')}
         if self.created >= self.max_prs:
@@ -44,9 +50,11 @@ class PRManager:
                 raise
             existing_ref = None
         if existing_ref:
-            if checkpoint.get('commit') != existing_ref['object']['sha']:
+            commit_sha = existing_ref['object']['sha']
+            if research:
+                self.verify_research_commit(prefix, commit_sha, tree, manifest)
+            elif checkpoint.get('commit') != commit_sha:
                 raise ValueError('Existing repair branch was not created by this validated task')
-            commit_sha = checkpoint['commit']
         else:
             entries = []
             for change in manifest['changes']:
@@ -68,3 +76,20 @@ class PRManager:
         if self.state:
             self.state.save()
         return publications[key]
+
+    def verify_research_commit(self, prefix, sha, base_tree, manifest):
+        # The previous runner may have created the ref before it persisted its checkpoint.
+        commit = self.client.request('GET', prefix + '/git/commits/' + sha)
+        if [parent['sha'] for parent in commit['parents']] != [manifest['base_sha']]:
+            raise ValueError('Existing research ref has an unexpected parent')
+        tree = self.client.request('GET', prefix + '/git/trees/' + commit['tree']['sha'] + '?recursive=1')
+        expected = {entry['path']: (entry['mode'], entry['sha']) for entry in base_tree['tree']
+                    if entry['type'] != 'tree'}
+        for change in manifest['changes']:
+            blob = change['content'].encode()
+            identity = f'blob {len(blob)}\0'.encode() + blob
+            expected[change['path']] = ('100644', hashlib.sha1(identity, usedforsecurity=False).hexdigest())
+        actual = {entry['path']: (entry['mode'], entry['sha']) for entry in tree['tree']
+                  if entry['type'] != 'tree'}
+        if tree.get('truncated') or actual != expected:
+            raise ValueError('Existing research ref does not match the exact approved patch')

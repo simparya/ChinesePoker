@@ -109,7 +109,9 @@ def validate_manifest(manifest, default_branch='main'):
     if not isinstance(manifest, dict):
         raise ValueError('Manifest must be an object')
     branch = manifest.get('branch', '')
-    if not re.fullmatch(r'ai/(?:fix/\d+-|feature/)[a-z0-9][a-z0-9-]{0,79}', branch):
+    from .research import EXPERIMENT, ready_base
+    research_branch = ready_base(branch, default_branch)
+    if not research_branch and not re.fullmatch(r'ai/(?:fix/\d+-|feature/)[a-z0-9][a-z0-9-]{0,79}', branch):
         raise ValueError('Dedicated ai/fix/<issue>-slug or ai/feature/slug branch required')
     if branch == default_branch or manifest.get('base') != default_branch:
         raise ValueError('Unexpected base or default-branch mutation')
@@ -126,6 +128,9 @@ def validate_manifest(manifest, default_branch='main'):
         if not isinstance(change, dict) or set(change) != {'path', 'content'}:
             raise ValueError('Only text file additions/updates permitted, no modes or deletion')
         path = safe_path(change['path'])
+        if research_branch and not EXPERIMENT.fullmatch(path):
+            raise ValueError('Research changes must remain experimental')
+
         if path in names:
             raise ValueError('Duplicate changed path')
         names.add(path)
