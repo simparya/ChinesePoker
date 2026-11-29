@@ -14,8 +14,8 @@
     "tasks": [
       {
         "id": "day-1",
-        "title": "Characterize shortlist decisions against full search",
-        "description": "Add an experimental challenger entrypoint and small shared-scenario diagnostics for shortlist timing, candidate count and divergence from the full champion.",
+        "title": "Measure sensitivity to shortlist size",
+        "description": "Extend the existing development diagnostic to compare several shortlist sizes using fixed deals and shared scenarios.",
         "depends_on": [],
         "affected_files": [
           "agents/research_candidate.py",
@@ -23,9 +23,9 @@
           "tests/test_research_candidate.py"
         ],
         "acceptance_criteria": [
-          "Use the same legal candidate source, mixture and sampled scenarios on both sides.",
-          "Record same-sample utility gap separately from paired realized row wins.",
-          "Exercise deterministic ties and duplicate-face copies without changing production imports."
+          "Share the same legal candidate source, mixture and sampled scenarios across shortlist sizes.",
+          "Report candidate counts, optimizer timings and sampled regret for each size.",
+          "Keep the experimental entrypoint’s default size and production policy stable."
         ]
       },
       {
