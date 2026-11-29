@@ -1,0 +1,94 @@
+from copy import deepcopy
+
+import pytest
+
+from automation.research_promotion import REGISTRATION_FIELDS, assess
+
+
+@pytest.fixture
+def evidence():
+    champion, challenger = 'a' * 40, 'b' * 40
+    report = dict(version=1, purpose='heldout', champion_sha=champion, challenger_sha=challenger,
+                  rules={'duplicate_faces': 'allow', 'five_of_a_kind': 'forbidden', 'equal_rows_legal': True},
+                  manifest_sha256='e' * 64,
+                  seed=81, deals=40, budget=8, populations=['mixed'], referee_sha='c' * 40,
+                  methods={'champion': 'full', 'challenger': 'pruned'}, opponent_mc_budget=4,
+                  opponent_policies={'mixed': ['front', 'middle', 'greedy']},
+                  hypothetical_mixture={'greedy': .5, 'balanced': .5},
+                  environment={'python': '3.12', 'platform': 'test', 'dependencies': {'numpy': '2'}})
+    interval = dict(mean=.3, low=.12, high=.48, n=40, confidence=.95)
+    report.update(paired=interval, by_population={'mixed': dict(interval)},
+                  policies={name: dict(lower_tail_rows_won=3, illegal_arrangements=0, p95_latency_seconds=.2)
+                            for name in ('champion', 'challenger')})
+    registration = {key: deepcopy(report[key]) for key in REGISTRATION_FIELDS}
+    registration.update(research_week='2026-48', promotion=dict(min_deals=40, min_effect=.1,
+                        max_population_loss=.1, max_tail_loss=0, max_latency_ratio=1.2,
+                        max_p95_latency_seconds=.3))
+    qa = dict(challenger_sha=challenger, independent_review=True, checks_passed=True, no_hidden_information=True)
+    return report, registration, qa
+
+
+def test_passing_evidence_is_advisory_and_cannot_be_consumed_twice(evidence):
+    decision = assess(*evidence)
+    assert decision['status'] == 'eligible_for_human_review'
+    assert assess(*evidence, consumed=[decision['evaluation']])['status'] == 'retain_champion'
+
+
+@pytest.mark.parametrize('prior_field', ['seed', 'manifest_sha256', 'research_week'])
+def test_reuse_fails_even_with_an_otherwise_distinct_registration(evidence, prior_field):
+    previous = dict(seed=999, manifest_sha256='d'*64, research_week='2026-46')
+    previous[prior_field] = assess(*evidence)['evaluation'][prior_field]
+    assert assess(*evidence, consumed=[previous])['evaluation'] is None
+
+
+@pytest.mark.parametrize('field,value', [('purpose', 'smoke'), ('champion_sha', 'c'*40), ('seed', 0),
+                                        ('methods', {'champion': 'full', 'challenger': 'full'})])
+def test_unregistered_and_diagnostic_results_cannot_qualify(evidence, field, value):
+    report, registration, qa = evidence
+    report[field] = value
+    assert assess(report, registration, qa)['evaluation'] is None
+    assert assess(report, registration, qa)['status'] == 'retain_champion'
+
+
+@pytest.mark.parametrize('target,field,value', [
+    ('paired', 'low', 0),
+    ('paired', 'n', 120),
+    ('mixed', 'low', -.11),
+    ('challenger', 'lower_tail_rows_won', 2),
+    ('challenger', 'p95_latency_seconds', .25),
+    ('challenger', 'illegal_arrangements', 1),
+    ('champion', 'p95_latency_seconds', float('nan')),
+    ('qa', 'no_hidden_information', False),
+])
+def test_completed_but_rejected_evaluation_is_still_consumed(evidence, target, field, value):
+    report, registration, qa = evidence
+    selectors = {'qa': qa, 'paired': report['paired'], **report['policies'], **report['by_population']}
+    selectors[target][field] = value
+    decision = assess(report, registration, qa)
+    assert decision['status'] == 'retain_champion'
+    assert decision['evaluation']['seed'] == report['seed']
+
+
+def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    from automation.research_promotion import main
+
+    report, registration, qa = evidence
+    report['paired']['low'] = 0
+    arguments = ['research_promotion']
+    for name, data in zip(('report', 'registration', 'qa'), (report, registration, qa)):
+        path = tmp_path / name
+        path.write_text(json.dumps(data))
+        arguments.extend(['--' + name, str(path)])
+    state = tmp_path / 'state.json'
+    arguments.extend(['--state', str(state)])
+    monkeypatch.setattr(sys, 'argv', [*arguments, '--new-state'])
+    with pytest.raises(SystemExit, match='1'):
+        main()
+    assert json.loads(capsys.readouterr().out)['status'] == 'retain_champion'
+    assert len(json.loads(state.read_text())['heldout_evaluations']) == 1
+    monkeypatch.setattr(sys, 'argv', arguments)
+    with pytest.raises(SystemExit, match='1'):
+        main()
+    assert 'already been consumed' in capsys.readouterr().out
