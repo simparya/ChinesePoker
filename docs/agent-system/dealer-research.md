@@ -19,7 +19,7 @@ Both entrypoints use Indianapolis local time, including daylight saving time, an
 | Local day | Initial objective | Acceptance evidence |
 | --- | --- | --- |
 | Sunday | Freeze the champion and plan five increments | Verified plan marker and reference commit |
-| Monday | Measure how shortlist size affects decisions on shared samples | Reproducible candidate count, timing and divergence tests |
+| Monday | Identify which kinds of deals drive shortlist overhead | Candidate counts, timings and sampled regret by legal layout count and duplicate faces |
 | Tuesday | Prototype cheaper deterministic candidate selection | Legal, bounded shortlist with retained allocation anchors |
 | Wednesday | Add and test a bounded fallback for uncertain choices | A development regression triggers the fallback without hidden information |
 | Thursday | Compare population and duplicate-heavy downside | Paired deal-level results that include adverse cases |
@@ -38,6 +38,12 @@ python -m evaluation.research_experiments --deals 8 --budget 8 --seed 9182 \
 ```
 
 For each deal, sampled regret is full minus shortlist expected row wins on the shared hypothetical scenarios. Realized deltas are shortlist minus full against each actual opponent population. The report also tracks partition differences, candidate counts and optimizer timings. The timings exclude shared layout enumeration and scenario generation.
+
+Add `--shortlist-sizes 16 32 64 96` to compare several limits on the same deals.
+The sweep evaluates full search once per deal. Read `summary.by_shortlist_size`
+for each limit’s mean candidate count, optimizer time, sampled regret and
+realized delta by population. The actual candidate count can be below the
+requested limit when legal layouts share the same row strengths.
 
 ## Benchmark and reporting
 
