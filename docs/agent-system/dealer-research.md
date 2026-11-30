@@ -19,7 +19,7 @@ Both entrypoints use Indianapolis local time, including daylight saving time, an
 | Local day | Initial objective | Acceptance evidence |
 | --- | --- | --- |
 | Sunday | Freeze the champion and plan five increments | Verified plan marker and reference commit |
-| Monday | Characterize full and shortlist decisions on shared samples | Reproducible candidate count, timing and divergence tests |
+| Monday | Measure how shortlist size affects decisions on shared samples | Reproducible candidate count, timing and divergence tests |
 | Tuesday | Prototype cheaper deterministic candidate selection | Legal, bounded shortlist with retained allocation anchors |
 | Wednesday | Add and test a bounded fallback for uncertain choices | A development regression triggers the fallback without hidden information |
 | Thursday | Compare population and duplicate-heavy downside | Paired deal-level results that include adverse cases |
@@ -28,7 +28,16 @@ Both entrypoints use Indianapolis local time, including daylight saving time, an
 
 The coordinator's planning, prioritization and recovery checks are deterministic. The existing coding agent receives one narrow strategic task, and the existing independent reviewer owns algorithm, poker-domain and adversarial checks. The separate local benchmark measures both policies and the promotion reviewer applies a predeclared statistical gate. The scoped publisher records the approved patch and opens a draft. The parent issue keeps the plan across runner terminations. The weekly branch and PR merges are the durable evidence of implementation progress. The parent lists all daily subtasks. Individual child issues open when their tasks become eligible, within the existing issue creation cap. The existing Actions state artifacts cache retries and planning reservations. Retain them across the budget window and inspect the run records if budget history cannot be recovered. These are distinct responsibilities. Hosted research does not launch a separate paid process for each specialist. [Existing QA protocol](../qa/agent-network.md)
 
-The experimental path should be implemented in `agents/research_candidate.py`, with a `decide(layouts, mixture, rng, sampled)` entrypoint returning a decision with `layout` and `candidate_count`. A task may also use `evaluation/research_experiments.py`, focused `tests/test_research_candidate*.py` cases and Markdown notes under `docs/research/`. A human integrates daily work into the weekly branch and reviews any integration PR into `main`. Research history, tests and negative results can land while the incumbent remains active.
+The [experimental entry point](../../agents/research_candidate.py) starts with the existing shortlist. A human integrates daily work into the weekly branch and reviews any integration PR into `main`. Research history, tests and negative results can land while the incumbent remains active.
+
+Run the [shortlist diagnostic](../../evaluation/research_experiments.py) using a development seed and a new output path.
+
+```sh
+python -m evaluation.research_experiments --deals 8 --budget 8 --seed 9182 \
+  --output /tmp/shortlist-diagnostic.json
+```
+
+For each deal, sampled regret is full minus shortlist expected row wins on the shared hypothetical scenarios. Realized deltas are shortlist minus full against each actual opponent population. The report also tracks partition differences, candidate counts and optimizer timings. The timings exclude shared layout enumeration and scenario generation.
 
 ## Benchmark and reporting
 
