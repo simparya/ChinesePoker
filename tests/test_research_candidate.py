@@ -55,3 +55,54 @@ def test_diagnostic_keeps_sampled_regret_separate_from_realized_delta():
             for policy in ('full', 'shortlist'):
                 del row[policy]['optimizer_seconds']
     assert report == repeated
+
+
+def test_size_sweep_reuses_the_full_search_layouts_and_sample(monkeypatch):
+    baseline_inputs = []
+    candidate_inputs = []
+
+    def full(layouts, mixture, rng, *, sampled):
+        baseline_inputs.append((layouts, mixture, rng.bit_generator.state, sampled))
+        return optimize(layouts, mixture, rng, sampled=sampled)
+
+    def shortlist(layouts, mixture, rng, sampled, *, shortlist_size):
+        candidate_inputs.append((shortlist_size, layouts, mixture, rng.bit_generator.state, sampled))
+        return decide(layouts, mixture, rng, sampled, shortlist_size=shortlist_size)
+
+    monkeypatch.setattr(research_experiments, 'optimize', full)
+    monkeypatch.setattr(research_experiments, 'decide', shortlist)
+    sizes = [8, 32, 96]
+    report = research_experiments.compare_shortlist(deals=1, budget=2, seed=9182, shortlist_sizes=sizes)
+
+    assert len(baseline_inputs) == 1
+    assert [size for size, *_ in candidate_inputs] == sizes
+    base_layouts, base_mixture, base_rng, base_sample = baseline_inputs[0]
+    assert not base_sample.flags.writeable
+    for _, layouts, mixture, rng, sample in candidate_inputs:
+        assert layouts is base_layouts and sample is base_sample
+        assert mixture == base_mixture and rng == base_rng
+
+    assert report['shortlist_sizes'] == sizes
+    comparison, = report['comparisons']
+    full = comparison['full']
+    assert report['summary']['full']['mean_candidates'] == full['candidates']
+    for size in sizes:
+        pair = comparison['shortlists'][str(size)]
+        policy = pair['shortlist']
+        summary = report['summary']['by_shortlist_size'][str(size)]
+        assert 0 < policy['candidates'] <= size
+        assert summary['mean_candidates'] == policy['candidates']
+        assert summary['mean_optimizer_seconds'] == policy['optimizer_seconds']
+        assert summary['mean_sampled_regret'] == pytest.approx(
+            full['sampled_expected_rows_won'] - policy['sampled_expected_rows_won'])
+        assert summary['mean_realized_delta_by_population'] == {
+            population: wins - full['realized_rows_won'][population]
+            for population, wins in policy['realized_rows_won'].items()
+        }
+
+
+@pytest.mark.parametrize('sizes', [[], [7], [513], [96, 96], list(range(8, 17))],
+                         ids=['empty', 'below-recipe-minimum', 'above-budget', 'duplicate', 'too-many'])
+def test_size_sweep_rejects_invalid_limits(sizes):
+    with pytest.raises(ValueError, match='distinct shortlist sizes'):
+        research_experiments.compare_shortlist(shortlist_sizes=sizes)
