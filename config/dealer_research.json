@@ -30,8 +30,8 @@
       },
       {
         "id": "day-2",
-        "title": "Reduce experimental shortlist construction overhead",
-        "description": "Prototype a cheaper deterministic shortlist using existing strength arrays and preserving distinct front, middle and back allocation anchors.",
+        "title": "Reduce the remaining directional ranking cost",
+        "description": "Measure the cost of ranking directional anchors in the experimental shortlist. Prototype a cheaper stable top-eight selection using the existing strength arrays.",
         "depends_on": [
           "day-1"
         ],
@@ -41,7 +41,7 @@
         ],
         "acceptance_criteria": [
           "Return only distinct legal candidate indices within a documented bound.",
-          "Retain the documented allocation anchors and deterministic tie ordering.",
+          "Retain the same ordered shortlist and exercise ties at the directional ranking cutoff.",
           "Demonstrate candidate selection on a fixed hand without claiming a speedup from unit-test timing."
         ]
       },

@@ -4,6 +4,7 @@ import pytest
 from agents.monte_carlo_optimizer import optimize
 from agents.opponent_simulator import DEFAULT_MIXTURE
 from agents.research_candidate import decide
+from agents.tradeoff_evaluator import RECIPES, recipe_index, shortlist as select_shortlist
 from evaluation import research_experiments
 from game.hand_ranking import Rules
 from game.layout import enumerate_layouts
@@ -106,3 +107,22 @@ def test_size_sweep_reuses_the_full_search_layouts_and_sample(monkeypatch):
 def test_size_sweep_rejects_invalid_limits(sizes):
     with pytest.raises(ValueError, match='distinct shortlist sizes'):
         research_experiments.compare_shortlist(shortlist_sizes=sizes)
+
+
+
+@pytest.mark.parametrize('rules', [Rules(), Rules(five_of_a_kind='highest',
+                                                  duplicate_faces='forbid_within_row',
+                                                  equal_rows_legal=False)], ids=['default', 'strict'])
+def test_columnwise_shortlist_keeps_baseline_order_and_recipe_anchors(rules):
+    hand = (0, 52, 3, 8, 14, 22, 25, 32, 38, 44, 46, 49, 51)
+    layouts = enumerate_layouts(hand, rules)
+    anchors = {recipe_index(layouts, name) for name in RECIPES}
+
+    for limit in (len(RECIPES), 32, 96):
+        baseline = select_shortlist(layouts, limit)
+        experimental = select_shortlist(layouts, limit, columnwise_distances=True)
+
+        assert np.array_equal(experimental, baseline)
+        assert 0 < len(experimental) <= limit
+        assert anchors <= set(experimental)
+        assert np.all(np.diff(experimental) > 0)
