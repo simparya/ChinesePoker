@@ -33,10 +33,12 @@ def recipe_index(layouts, name):
     return int(np.argmax(x @ np.array(weights[name])))
 
 
-def shortlist(layouts, limit=96):
+def shortlist(layouts, limit=96, *, columnwise_distances=False):
+    """Select a diverse set of legal layouts in canonical partition order."""
     if limit < len(RECIPES):
         raise ValueError('Shortlist must accommodate all eight recipes')
-    chosen = {recipe_index(layouts, r) for r in RECIPES}
+    anchors = {recipe_index(layouts, r) for r in RECIPES}
+    chosen = set(anchors)
     x = normalized(layouts)
     # Retain strongest alternatives in each allocation direction.
     for weights in ((1,1,1), (4,1,1), (1,4,1), (1,1,4), (3,3,1), (1,3,3), (3,1,3)):
@@ -46,15 +48,28 @@ def shortlist(layouts, limit=96):
     # Farthest-point fill covers qualitatively different strength distributions.
     chosen = sorted(chosen)
     if len(chosen) > limit:
-        anchors = sorted({recipe_index(layouts, r) for r in RECIPES})
-        chosen = anchors + [i for i in chosen if i not in anchors][:limit-len(anchors)]
+        chosen = sorted(anchors) + [i for i in chosen if i not in anchors][:limit-len(anchors)]
+    if len(chosen) == min(limit, len(x)):
+        return np.array(sorted(chosen), dtype=int)
+
+    if columnwise_distances:
+        columns = np.ascontiguousarray(x.T)
+
+        def squared_distances(index):
+            # Three contiguous vectors avoid a temporary matrix and a row reduction.
+            front, middle, back = (column - column[index] for column in columns)
+            return (front ** 2 + middle ** 2) + back ** 2
+    else:
+        def squared_distances(index):
+            return ((x - x[index]) ** 2).sum(axis=1)
+
     distances = np.full(len(x), np.inf)
     for index in chosen:
-        distances = np.minimum(distances, ((x-x[index])**2).sum(axis=1))
+        np.minimum(distances, squared_distances(index), out=distances)
     while len(chosen) < min(limit, len(x)):
         index = int(np.argmax(distances))
         if distances[index] <= 0:
             break
         chosen.append(index)
-        distances = np.minimum(distances, ((x-x[index])**2).sum(axis=1))
+        np.minimum(distances, squared_distances(index), out=distances)
     return np.array(sorted(chosen), dtype=int)
