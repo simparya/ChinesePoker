@@ -47,19 +47,19 @@
       },
       {
         "id": "day-3",
-        "title": "Test score ambiguity and guard shortlist omissions",
-        "description": "Add a bounded fallback policy for ambiguous shortlist decisions. Assess missed strong alternatives on development scenarios only.",
+        "title": "Measure how often the fallback pays off",
+        "description": "Compare the existing fallback with the unguarded shortlist on development deals and identify useful, unnecessary and missed rechecks.",
         "depends_on": [
           "day-2"
         ],
         "affected_files": [
-          "agents/research_candidate.py",
+          "evaluation/research_experiments.py",
           "tests/test_research_candidate.py"
         ],
         "acceptance_criteria": [
-          "Use only the dealer hand and hypothetical shared scenarios.",
-          "Include a regression where omission of a strong legal alternative triggers the documented fallback.",
-          "Return a legal layout for both fallback and fast-path decisions."
+          "Reuse the same dealer hands and hypothetical scenarios for both policies.",
+          "Report which decisions improved, which rechecks left sampled scores unchanged and which omissions the guard missed.",
+          "Measure optimizer cost and realized row wins as separate outcomes."
         ]
       },
       {

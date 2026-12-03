@@ -21,7 +21,7 @@ Both entrypoints use Indianapolis local time, including daylight saving time, an
 | Sunday | Freeze the champion and plan five increments | Verified plan marker and reference commit |
 | Monday | Identify which kinds of deals drive shortlist overhead | Candidate counts, timings and sampled regret by legal layout count and duplicate faces |
 | Tuesday | Measure and reduce the remaining directional ranking cost | Same ordered shortlist, including ties at the ranking cutoff |
-| Wednesday | Add and test a bounded fallback for uncertain choices | A development regression triggers the fallback without hidden information |
+| Wednesday | Measure how often the fallback pays off | Paired examples of improvement, unnecessary rechecks and any missed omissions |
 | Thursday | Compare population and duplicate-heavy downside | Paired deal-level results that include adverse cases |
 | Friday | Freeze and document the experimental candidate | Preregisterable design, reproduction instructions and known failure modes |
 | Saturday | Run a paired evaluation of the integrated candidate | Exact revision smoke report and an experimental integration draft for independent review |
@@ -44,6 +44,16 @@ The sweep evaluates full search once per deal. Read `summary.by_shortlist_size`
 for each limit’s mean candidate count, optimizer time, sampled regret and
 realized delta by population. The actual candidate count can be below the
 requested limit when legal layouts share the same row strengths.
+
+Add `--fallback` to try the guard in the development diagnostic. The
+archived experimental entry point uses it by default. When the best two
+shortlisted layouts are within one row win across the entire hypothetical
+sample, the guard scores the full legal set once on that same sample. It
+also rechecks a single shortlisted choice if there are unscored layouts.
+A perfect sampled score needs no recheck. The report's candidate count then describes the full set of distinct
+layouts scored. The heuristic can miss omissions when the shortlist has a
+clear lead. Evaluate the cost and realized scores before considering it for
+promotion.
 
 ## Benchmark and reporting
 
