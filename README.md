@@ -1,21 +1,21 @@
-# Chinese Poker: two-deck optimization and rule discovery
+# Chinese Poker
 
-A Python 3.11+ research MVP for **one dealer versus three opponents**, using two
-standard decks (104 physical cards). The dealer's objective is **row comparisons
-won out of nine**, counting ties as wins. This supersedes the earlier single-deck,
-placement-point baseline. The old `chinese_poker/`, `data/` and `artifacts/` folders
-remain as clearly separate legacy experiments; do not use their scoring for this
-competition.
+Chinese Poker includes two practice apps, a research engine for arranging 13 cards
+from two physical decks, and a separate legacy single-deck simulator. The current
+research benchmark measures how many matching rows the dealer wins out of nine
+against three opponents. Tied rows count for the dealer.
 
-## Human rules and company presentation
+| I want to… | Start here |
+| --- | --- |
+| Play the four-player practice game | [Streamlit app](#four-player-practice-with-streamlit) |
+| Play one-on-one in a browser | [Triple-Down Poker](#head-to-head-with-flask) |
+| Train policies and reproduce the tournament | [Training and evaluation](#training-and-evaluation) |
+| Compare experimental dealer decisions | [Dealer research](#dealer-research) |
+| Run tests or configure repository automation | [Development and automation](#development-and-automation) |
 
-Start with [rules.md](rules.md) for six practical tips, a proposed 60-second
-practice routine, a concrete safety fallback and an actual bot example.
-[The company brief](docs/COMPANY_BRIEF.md) explains the algorithm, pilot results,
-and the difference between a score ratio and a probability of winning. The
-manual shortcut is not validated as equivalent to the saved computational policy.
+## Install
 
-## Install and play
+Use Python 3.12 for the examples below. Run commands from the repository root.
 
 ```sh
 git clone https://github.com/simparya/ChinesePoker.git
@@ -23,202 +23,198 @@ cd ChinesePoker
 python -m venv .venv
 ```
 
-Activate `.venv` (`.venv\Scripts\activate` on Windows, `source .venv/bin/activate`
-on macOS/Linux), then:
+On macOS or Linux, activate the environment with `source .venv/bin/activate`.
+On Windows, PowerShell users can substitute `.\.venv\Scripts\python.exe` for
+`python` in the commands below and run the environment's interpreter directly.
+
+## Play
+
+### Four-player practice with Streamlit
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-play.txt
 python -m streamlit run app.py
 ```
 
-To install only what is needed for gameplay with the supplied models, use
-`python -m pip install -r requirements-play.txt` instead. Scikit-learn is needed
-only for training new rules, not for loading or using the saved JSON policies.
+Open the local URL printed by Streamlit. Choose a difficulty, set a seed, and
+start a round. You play alongside two simulated opponents against the dealer.
+Edit or swap cards in your initial legal arrangement, then submit to reveal all
+four hands and the nine dealer-versus-opponent comparisons. Change the seed to
+deal different cards.
 
-If Windows reports `DLL load failed` / `Application Control` for a scikit-learn
-module, update this repository and restart Streamlit: gameplay no longer imports
-that package. For rule training, use an administrator-approved installation;
-Python 3.12 is the tested runtime. Do not disable application-control policies.
-The app now shows its heading and a loading indicator before importing numerical
-libraries, and displays actionable startup errors if another package cannot load.
+After reveal, download the completed round as JSON or compare the three supplied
+rule trees with full Monte Carlo search on shared hypothetical scenarios.
+Completed practice rounds are also appended to
+`outputs/human_games/games.jsonl`. Tournament results come from the separate
+evaluation pipeline.
 
-Streamlit prints the local address. Choose Easy, Medium, Hard, or Expert and start
-a round. You receive 13 physical cards labelled with **copy A/B**. Manually assign
-each card to front/middle/back or swap two cards' rows. Your initial layout is
-random and legal. Submit to reveal the AI dealer and the two other simulated
-players. The nine comparisons show dealer wins, opponent wins, and dealer-favored
-ties. Start another round with a different seed for new cards.
+### Head-to-head with Flask
 
-Hard loads the supplied distilled JSON model; Expert enumerates every legal
-layout and uses a configurable Monte Carlo budget. The paired comparison button
-uses one dealer hand and shared scenarios for all three distilled policies and
-the full optimizer. No hidden cards or AI arrangements appear before you commit.
-Completed human rounds are logged locally to ignored `outputs/human_games/` and
-are **not included in formal tournament statistics**.
-
-## Rules that still need confirmation
-
-Edit [config/rules.yaml](config/rules.yaml). Defaults are explicitly provisional:
-
-- `five_of_a_kind: forbidden`: such rows are rejected. Set `highest` to rank it
-  above a straight flush. This is a ranking convention, not a silent assumption.
-- `duplicate_faces: allow`: identical rank/suit copies may occur in a row.
-  `forbid_within_row` disallows that without confusing distinct physical cards.
-- `equal_rows_legal: true`: back >= middle >= front. Set false for strict strength
-  ordering. Cross-size comparisons use zero-padded kicker tuples.
-
-The three-card front recognizes high card, pair and trips only. Suits never break
-ties. Every deal uses 52 distinct IDs from the 104-card composition; each face has
-exactly two copies. The remaining 52 physical cards are undealt. No royalties,
-scoops, rank-position money payouts or invented foul scores are used. Fouled
-layouts are rejected and their frequency is reported, rather than assigned an
-unconfirmed reward. Changing rules requires retraining the distilled models.
-
-## Reproduce the pilot
+The [Triple-Down Poker browser game](public_web/index.html) deals two 13-card
+hands from the same 104-card deck. It scores three matching rows and awards ties
+to the dealer. The browser shows live row categories, arrangement validation,
+undo and reset, and explanations and a JSON download after reveal.
 
 ```sh
-python -m pytest -q
-python main.py train --train-deals 96 --budget 16 --seed 10413
-python main.py evaluate --test-deals 24 --budget 16 --seed 10413
-python main.py experiments --benchmark-deals 4 --adaptation-rounds 16 --seed 10413
+python -m pip install -r public_web/requirements.txt
+export POKER_ROUND_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+python -m flask --app public_web.server run
 ```
 
-Or run all stages with `python main.py all`. Output files are overwritten;
-use `--output outputs/another_run` for separate experiments. `requirements-tested.txt`
-records the top-level versions used here. Seeds and actual rules are stored with
-every experiment. Runtime values naturally vary; utility/count results reproduce
-with the same dependency versions, configuration and seeds.
+In PowerShell, set the key with
+`$env:POKER_ROUND_KEY = .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+and start Flask with that interpreter from the same shell. Open
+`http://127.0.0.1:5000`.
 
-Larger evaluation (potentially hours of CPU time):
+[The Flask server](public_web/server.py) exposes `GET /health`, `POST /api/new`,
+`POST /api/validate` and `POST /api/submit`. Clients pass the round token and
+the player's physical card IDs when validating or submitting. The server uses
+a Fernet-encrypted token that expires after two hours, so instances share the
+same `POKER_ROUND_KEY` to accept each other's rounds. Set that key as a secret
+environment variable when deploying. The [Vercel configuration](pyproject.toml)
+targets `public_web.server:app`.
+
+Both apps offer Easy (random legal layout), Medium (balanced heuristic), Hard
+(the saved balanced JSON tree), and Expert (full legal-set Monte Carlo). Expert
+uses a configurable budget in Streamlit and four hypothetical tables in Flask.
+
+### Legacy single-deck playtest
 
 ```sh
-python main.py all --train-deals 2000 --test-deals 1000 --budget 128 --opponent-budget 8 --benchmark-deals 50 --adaptation-rounds 200 --seed 20413 --output outputs/large
+python -m chinese_poker.web
 ```
 
-Do not tune on the included test seed and call it independent evidence. Use a new
-seed after modifying a policy, and use independent adaptation-sequence replications
-for statistical inference. To test alternative conventions, use `--rules path.yaml`
-and a separate `--output` directory. The application uses `config/rules.yaml` and
-`outputs/models/`; keep their settings consistent.
+Open `http://127.0.0.1:8000` for the legacy duel with the saved
+[placement model](artifacts/model.json). It uses one deck and scores each row
+with +1, 0, or −1. The [legacy simulation runner](chinese_poker/run.py) also
+uses placement-point scoring for four-player simulations. Its datasets live
+in [data/](data/). See the [legacy playtesting guide](docs/PLAYTESTING.md).
 
-## Modules and six-agent architecture
+## Two-deck rules
 
-| Module | Responsibility |
+Each face has two physical copies, A and B. A four-player table deals 52 distinct
+physical cards, 13 per player. The remaining cards stay undealt. A legal
+arrangement uses every card once in front (3), middle (5), and back (5).
+The front supports high card, one pair, and three of a kind. Suits carry equal
+rank. An invalid arrangement is rejected before scoring.
+
+The apps, training CLI, and development diagnostic read
+[`config/rules.yaml`](config/rules.yaml) by default. These are the committed
+provisional settings.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `five_of_a_kind` | `forbidden` | Rejects a five-of-a-kind row. Set `highest` to rank it above all straight flushes, including a royal flush. |
+| `duplicate_faces` | `allow` | Permits both physical copies of a face in a row. Set `forbid_within_row` to require distinct faces within each row. |
+| `equal_rows_legal` | `true` | Allows back ≥ middle ≥ front. Set `false` to require strict ordering. |
+
+Retrain the distilled models under the matching rules before using them with
+a changed configuration. For human practice, see the [playbook](rules.md)
+and [worked hand examples](QUICK_RULES.md).
+
+## Training and evaluation
+
+```sh
+python -m pip install -r requirements.txt
+python main.py all --output outputs/reproduction
+```
+
+[`main.py`](main.py) supports `train`, `evaluate`, `experiments`, and `all`.
+The `all` command generates optimizer-labeled data, distills JSON policies,
+runs a paired held-out tournament, and benchmarks simulation budgets, pruning,
+and opponent profiling. Run `evaluate` or `experiments` with the output
+directory of an existing matching training run. The default output directory
+is `outputs`. Use `--output` for separate runs and `--rules` for alternate
+conventions. Use `python main.py --help` for seed, deal count, and budget options.
+[`requirements-tested.txt`](requirements-tested.txt) lists tested top-level
+dependency versions.
+
+The full optimizer scores every legal 3–5–5 arrangement against sampled tables.
+Scenarios exclude the dealer's known cards and use hypothetical opponents.
+Evaluation pairs each policy on the same actual table, with dealer hands
+disjoint from training. The primary metric is mean dealer rows won out of nine.
+The chance of at least five wins is a separate metric. Overall intervals use
+the deal as the independent unit across opponent populations.
+
+- [Pilot results](outputs/results/report.md) record seeds, rules, scores, and
+  experimental limits. The pilot used 24 independent test deals across six
+  populations. Its estimates describe that sample.
+- [Saved datasets](outputs/datasets/), [JSON policies](outputs/models/), and
+  [distilled rules](outputs/rules/) contain the tables and policies used in the pilot.
+- [Winning layouts](outputs/results/dealer_winning_analysis.md) and
+  [starting hands](outputs/results/dealer_starting_hand_analysis.md) summarize
+  patterns in the results. Regenerate them with
+  `python -m evaluation.winning_patterns` and
+  `python -m evaluation.starting_hand_analysis`.
+- [Milestones and open questions](docs/MILESTONES.md) cover the evidence for
+  the learned policies and the proposed human shortcut. The
+  [project brief](docs/COMPANY_BRIEF.md) summarizes the research for a general audience.
+
+## Dealer research
+
+Use the [development diagnostic](evaluation/research_experiments.py) to compare
+full search and shortlist variants under the same seeded deals and scenarios.
+
+```sh
+python -m evaluation.research_experiments --deals 8 --budget 8 --seed 9182 \
+  --shortlist-sizes 16 32 64 96 --downside --output shortlist-downside.json
+```
+
+Choose a fresh output path. `--fallback` enables an experimental recheck of the
+full legal set when the shortlist leaders are close. `--downside` compares both
+shortlist policies and reports realized row-win deltas by opponent population,
+row, and duplicate-face group. Sampled regret measures decisions on hypothetical
+tables. Realized deltas measure results against the paired actual tables.
+
+[`evaluation.research`](evaluation/research.py) compares pinned champion and
+challenger commits with matched scenarios under the champion commit’s rules.
+Run the referee on Linux or macOS. Use smoke runs to validate wiring and a
+separate preregistered held-out design for promotion. The
+[promotion reviewer](automation/research_promotion.py) prints an advisory
+verdict and saves the held-out evaluation identity. See the
+[dealer research guide](docs/agent-system/dealer-research.md) for exact commands,
+the experimental entry point, and the review criteria.
+
+## Development and automation
+
+| Path | What lives there |
 | --- | --- |
-| `game/` | Physical cards, conditional hand ranking, legality, dealing, dealer-favored ties |
-| `agents/exhaustive_searcher.py` | All 72,072 **labelled** front/middle/back partitions; repeated subset cache |
-| `agents/tradeoff_evaluator.py` | Balanced/concentrated/row-focused scoring and diversity pruning |
-| `agents/opponent_simulator.py` | Random, greedy, balanced, front, middle and budgeted MC opponents |
-| `agents/opponent_profiler.py` | Smoothed policy mixture from permitted coarse observations |
-| `agents/monte_carlo_optimizer.py` | Common-scenario expected row-win maximization and uncertainty |
-| `agents/rule_distiller.py` | Three shallow trees, a greedy decision list and threshold baseline |
-| `agents/orchestrator.py` | Central coordination without distributed or conversational agents |
-| `training/` | Optimizer-labelled physical layouts, utilities, gaps and rule training |
-| `evaluation/` | Paired tournaments, budget/pruning/adaptation experiments, intervals and reports |
-| `app.py` | Four-player Streamlit human game and paired policy comparison |
+| [game/](game/) | Card IDs, dealing, ranking, legal partition enumeration, and scoring |
+| [agents/](agents/) | Numerical strategies, scenario sampling, opponent profiling, and policy distillation |
+| [training/](training/) and [evaluation/](evaluation/) | Dataset generation, training, paired tournaments, analysis, and experimental benchmarks |
+| [app.py](app.py) and [public_web/](public_web/) | Four-player Streamlit practice and two-deck Flask duels |
+| [chinese_poker/](chinese_poker/) | Legacy single-deck engine, experiments, and playtest server |
+| [automation/](automation/) and [.github/workflows/](.github/workflows/) | QA gates, governance, GitHub integration, scheduled maintenance, and opt-in research |
+| [tests/](tests/) and [docs/](docs/) | Regression tests, Node.js browser interaction tests, and operational guides |
 
-Opponents see **only their own hand, public rules and their own random stream**.
-MC opponents sample hypothetical unknown hands from the full deck excluding their
-own hand, never the actual hidden dealer hand. Dealer scenarios exclude its known
-13 cards and draw three hands without replacement from the remaining 91 cards.
-The MC opponent's smaller budget is configurable with `--opponent-budget`.
+Run the full Python suite and supplemental QA checks with the development
+requirements installed. Install Node.js 22 for the browser checks.
 
-The full optimizer evaluates all legal layouts using sorted row-strength empirical
-CDFs, rather than a Python loop per layout/scenario. Candidate utilities use the
-same sampled tables (common random numbers). Optional adaptive allocation adds
-tables when the leading pair is close, up to an explicit maximum budget. Reported
-within-decision confidence intervals are **selection-biased diagnostics**, not
-out-of-sample guarantees for the selected maximum.
+```sh
+python -m pip install -r requirements.txt -r automation/security-requirements.txt
+python -m pytest -q
+python -m automation.qa_gate --mode weekly
+```
 
-## Deliverables and interpretation
+GitHub Actions runs the [Python regression matrix](.github/workflows/tests.yml)
+on Python 3.11 and 3.12. [PR quality checks](.github/workflows/ai-pr-validation.yml)
+and [governance](.github/workflows/governance.yml) cover browser behavior,
+formatting, workflow pins, documentation links, and change limits.
+See [AGENTS.md](AGENTS.md) and the [QA gates](docs/qa/quality-gates.md) before
+contributing.
 
-- `outputs/datasets/training.csv`: physical dealer hands, candidate layouts,
-  optimizer choices, estimated utilities, utility gaps, features and assumptions.
-- `outputs/datasets/testing.csv`: 144 held-out physical tables and opponent arrangements.
-- `outputs/models/`: JSON decision trees/lists, without executable pickle files.
-- `outputs/rules/simple_rules.md`: 6 conditional rules in this pilot.
-- `outputs/rules/balanced_rules.md`: 12 rules.
-- `outputs/rules/advanced_rules.md`: 20 rules.
-- `outputs/results/tournament.csv`: held-out tables and all policies' actual outcomes.
-- `outputs/results/summary.csv`: scores/rates, 95% CIs, paired MC gaps and timings.
-- `outputs/results/policy_comparison.csv`: overall comparisons and ratios to MC.
-- `outputs/results/hand_categories.csv`: duplicate-heavy and other subgroup results.
-- `outputs/results/report.md`, `diagnostics.md`, `performance.png`: measured findings.
-- `outputs/results/audit.json`: independently checked exports and held-out split.
-- `docs/MILESTONES.md`: milestone evidence and unresolved manual-rule objective.
-- `outputs/results/optimization_benchmark.csv`: budgets 4/16/64 and pruning regret.
-- `outputs/results/adaptation.csv`: stationary/shifted policy-mixture diagnostics.
+When enabled, [daily maintenance](.github/workflows/ai-daily-maintenance.yml) is
+scheduled for 8 a.m. Indianapolis time, and
+[weekly development](.github/workflows/ai-weekly-development.yml) for 10 a.m.
+Sunday Indianapolis time. The workflows share a budgeted pipeline and run
+deterministic checks before eligible model calls. Scheduled automation and dealer
+research are opt-in. Set `AI_MAX_AGENT_CALLS=0` for checks with zero OpenAI
+calls. Dry run controls GitHub writes. Eligible model calls can still incur
+charges in dry run.
 
-Training and test dealer hands are explicitly disjoint. Every policy sees the
-same held-out table for each round/population, and the optimizer never sees those
-actual evaluation layouts when deciding. The six populations include random,
-greedy, balanced, MC, mixed and an unseen MC/middle-heavy shift. MC opponents are
-held out from the rule-generation population. Overall intervals cluster all
-population configurations by dealt round; individual rows are not independent
-samples. Per-population intervals use dealt tables. The probability of >=5 wins
-is secondary; average wins out of nine is primary.
-
-The printed rules specify deterministic **actual-card selection**, including tie
-resolution, and always select a legal layout when one exists under the rules.
-However, their allocation recipes still search the legal partition set. They are
-compact computational policies, **not yet validated fast unaided human rules**.
-The final competition objective of a simple manual policy performing nearly as
-well as the optimizer is therefore still a research question, not a completed
-claim. The included pilot is small and cannot establish broad superiority,
-optimality, or reliable adaptation. See the actual held-out report before judging
-how close the distilled policies perform.
-
-## Which combinations appeared in dealer wins?
-
-Run `python -m evaluation.winning_patterns` to extract rounds with at least 5/9
-row wins. See [the winning-pattern analysis](outputs/results/dealer_winning_analysis.md),
-`dealer_winning_rounds.csv`, `dealer_combination_summary.csv` and
-`dealer_win_summary.csv` in `outputs/results/`. Results separate policies and
-include both winning frequency and all uses, including losses. Repeated layouts
-across populations are not independent dealer hands; the most frequent winning
-pattern is not a proven winning rule.
-
-## Starting-hand patterns and decision analysis
-
-Run `python -m evaluation.starting_hand_analysis` to connect the original 13-card
-rank groups (pairs, trips, singletons, high cards, suit counts and straight windows)
-to the final arrangements and outcomes. The
-[starting-hand analysis](outputs/results/dealer_starting_hand_analysis.md)
-ranks all observed structures and every final category combination with a win,
-with support counts and five real paired-table examples. CSVs separate test
-results from training-only five-pair examples. The report distinguishes original
-optimizer estimates, learned-tree traces and retrospective outcome comparisons;
-it does not invent rejected-candidate scores that were never logged.
-
-## Tests and legacy interface
-
-Tests cover exact enumeration with no duplicates/omissions, physical composition,
-all poker categories, five-of-a-kind settings, duplicate and equal-row settings,
-dealer ties, foul rejection, scenario reproducibility/leakage, pruning regret,
-profiling smoothing, rule legality, and complete Streamlit rounds.
-
-The previous `python -m chinese_poker.web` interface remains a **legacy single-deck
-one-on-one diagnostic**. Start `streamlit run app.py` for the current two-deck,
-four-player competition environment. GitHub Pages cannot host this Python backend;
-a Python-capable host is needed for sharing. Use a private HTTPS deployment for
-human testing; no public deployment or real-money system is provided.
-
-## Public Vercel game
-
-The current two-deck engine also has a stateless Flask interface in `public_web/`.
-`pyproject.toml` explicitly selects `public_web.server:app`; do not use the legacy
-`chinese_poker.web:Handler` entry point. This interface supports one human against
-the dealer head-to-head, all four difficulty levels, card swaps, foul validation,
-and both hands revealed. The public game deals 26 cards and scores only three
-matching rows, with ties awarded to the dealer. Expert uses a fixed four-table scenario budget.
-
-Set `POKER_ROUND_KEY` to a Fernet key in the hosting environment (keep it secret),
-then deploy this repository to the existing Vercel Python project. For local play,
-install `public_web/requirements.txt` and run `flask --app public_web.server run`.
-The key can be generated with `cryptography.fernet.Fernet.generate_key()`.
-Encrypted round tokens expire after two hours and work across instances. There
-is no public leaderboard or permanent game storage; repeated submissions do not
-create records. The Streamlit app remains available with its original command.
-
-For a public link, disable Vercel Authentication protection on production. Keep
-preview protection enabled if desired. Game tests: `pytest tests/test_public_web.py`.
+See the [cost controls](docs/agent-system/cost-saving.md),
+[staged setup](docs/agent-system/setup.md), and
+[research activation guide](docs/agent-system/dealer-research.md) for the
+GitHub settings and review process. Reviewers approve and merge changes through
+GitHub. Generated automation reports and checkpoints are stored as
+[Actions artifacts](reports/README.md).
