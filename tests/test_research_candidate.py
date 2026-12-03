@@ -2,12 +2,12 @@ import numpy as np
 import pytest
 
 from agents.monte_carlo_optimizer import optimize
-from agents.opponent_simulator import DEFAULT_MIXTURE
+from agents.opponent_simulator import DEFAULT_MIXTURE, scenarios
 from agents.research_candidate import decide
 from agents.tradeoff_evaluator import RECIPES, recipe_index, shortlist as select_shortlist
 from evaluation import research_experiments
 from game.hand_ranking import Rules
-from game.layout import enumerate_layouts
+from game.layout import enumerate_layouts, valid
 
 
 def test_shortlist_resolves_ties_reproducibly_and_keeps_both_physical_copies():
@@ -66,9 +66,10 @@ def test_size_sweep_reuses_the_full_search_layouts_and_sample(monkeypatch):
         baseline_inputs.append((layouts, mixture, rng.bit_generator.state, sampled))
         return optimize(layouts, mixture, rng, sampled=sampled)
 
-    def shortlist(layouts, mixture, rng, sampled, *, shortlist_size):
+    def shortlist(layouts, mixture, rng, sampled, *, shortlist_size, fallback):
+        assert fallback is False
         candidate_inputs.append((shortlist_size, layouts, mixture, rng.bit_generator.state, sampled))
-        return decide(layouts, mixture, rng, sampled, shortlist_size=shortlist_size)
+        return decide(layouts, mixture, rng, sampled, shortlist_size=shortlist_size, fallback=fallback)
 
     monkeypatch.setattr(research_experiments, 'optimize', full)
     monkeypatch.setattr(research_experiments, 'decide', shortlist)
@@ -126,3 +127,49 @@ def test_columnwise_shortlist_keeps_baseline_order_and_recipe_anchors(rules):
         assert 0 < len(experimental) <= limit
         assert anchors <= set(experimental)
         assert np.all(np.diff(experimental) > 0)
+
+
+
+def test_ambiguous_shortlist_recovers_an_omitted_optimum_on_the_same_scenarios(monkeypatch):
+    from agents import research_candidate
+
+    rules = Rules(five_of_a_kind='highest', duplicate_faces='forbid_within_row', equal_rows_legal=False)
+    hand = (96, 39, 64, 84, 1, 15, 69, 16, 62, 71, 19, 7, 102)
+    layouts = enumerate_layouts(hand, rules)
+    _, hypothetical, policy_seed = np.random.SeedSequence(9182).spawn(3)[2].spawn(3)
+    sampled = scenarios(hand, rules, DEFAULT_MIXTURE, np.random.default_rng(hypothetical), 3)
+    observed = []
+
+    def score(candidates, mixture, rng, *, sampled):
+        observed.append((len(candidates.ids), sampled))
+        return optimize(candidates, mixture, rng, sampled=sampled)
+
+    monkeypatch.setattr(research_candidate, 'optimize', score)
+    pruned = decide(layouts, DEFAULT_MIXTURE, np.random.default_rng(policy_seed), sampled, fallback=False)
+    guarded = decide(layouts, DEFAULT_MIXTURE, np.random.default_rng(policy_seed), sampled)
+    result = optimize(layouts, DEFAULT_MIXTURE, np.random.default_rng(policy_seed), sampled=sampled)
+
+    assert [count for count, _ in observed] == [96, 96, len(layouts.ids)]
+    assert all(sample is sampled for _, sample in observed)
+    assert guarded.partition_id == result.partition_id
+    assert guarded.expected_wins - pruned.expected_wins == pytest.approx(1 / 3)
+    assert valid(hand, guarded.layout, rules)
+
+
+def test_clear_sampled_lead_keeps_the_legal_shortlist_choice(monkeypatch):
+    from agents import research_candidate
+
+    hand = (0, 52, 3, 8, 14, 22, 25, 32, 38, 44, 46, 49, 51)
+    layouts = enumerate_layouts(hand, Rules())
+    front = layouts.strengths[:, 0]
+    leader, runner = int(np.argmax(front)), int(np.argmin(front))
+    monkeypatch.setattr(research_candidate, 'shortlist', lambda *args, **kwargs: [leader, runner])
+    threshold = int(layouts.strengths.max()) + 1
+    sampled = np.tile([front[leader], threshold, threshold], (3, 3, 1))
+
+    decision = decide(layouts, DEFAULT_MIXTURE, np.random.default_rng(1), sampled)
+
+    assert decision.candidate_count == 2
+    assert decision.partition_id == layouts.ids[leader]
+    assert decision.expected_wins == 3
+    assert valid(hand, decision.layout, layouts.rules)

@@ -56,7 +56,8 @@ def summarize_cost(measurements):
     }
 
 
-def compare_shortlist(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=None, shortlist_sizes=None):
+def compare_shortlist(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=None,
+                      shortlist_sizes=None, fallback=False):
     """Compare policies on one shared legal layout set and one sample per deal."""
     if not (1 <= deals <= MAX_DEALS and 2 <= budget <= MAX_BUDGET and 0 <= seed < 2**32
             and 1 <= max_seconds <= MAX_SECONDS):
@@ -86,7 +87,7 @@ def compare_shortlist(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=No
         for size in sizes:
             check_time()
             candidate = decide(layouts, DEFAULT_MIXTURE, np.random.default_rng(policy_seed), sampled,
-                               shortlist_size=size)
+                               shortlist_size=size, fallback=fallback)
             row['shortlists'][str(size)] = {
                 'same_partition': full.partition_id == candidate.partition_id,
                 'sampled_regret': full.expected_wins - candidate.expected_wins,
@@ -99,6 +100,8 @@ def compare_shortlist(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=No
         'purpose': 'development', 'rules': rules.metadata(), 'seed': seed, 'deals': deals, 'budget': budget,
         'comparisons': records,
     }
+    if fallback:
+        report['fallback_enabled'] = True
     if shortlist_sizes is None:
         size = str(DEFAULT_SHORTLIST_SIZE)
         report['summary'] = summarize_size(records, size)
@@ -128,13 +131,15 @@ def main():
     parser.add_argument('--max-seconds', type=int, default=180)
     parser.add_argument('--shortlist-sizes', type=int, nargs='+', metavar='SIZE',
                         help='compare several shortlist limits against the same full-search baseline')
+    parser.add_argument('--fallback', action='store_true', help='recheck close shortlist scores with full search')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Choose a new report path')
     try:
         report = compare_shortlist(deals=args.deals, budget=args.budget, seed=args.seed,
-                                   max_seconds=args.max_seconds, shortlist_sizes=args.shortlist_sizes)
+                                   max_seconds=args.max_seconds, shortlist_sizes=args.shortlist_sizes,
+                                   fallback=args.fallback)
         with args.output.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2, allow_nan=False)
             stream.write('\n')
