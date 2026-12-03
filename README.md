@@ -156,8 +156,7 @@ Use the [development diagnostic](evaluation/research_experiments.py) to compare
 full search and shortlist variants under the same seeded deals and scenarios.
 
 ```sh
-python -m evaluation.research_experiments --deals 8 --budget 8 --seed 9182 \
-  --shortlist-sizes 16 32 64 96 --downside --output shortlist-downside.json
+python -m evaluation.research_experiments --deals 8 --budget 8 --seed 9182 --shortlist-sizes 16 32 64 96 --downside --output shortlist-downside.json
 ```
 
 Choose a fresh output path. `--fallback` enables an experimental recheck of the
