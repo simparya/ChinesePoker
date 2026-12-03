@@ -173,3 +173,59 @@ def test_clear_sampled_lead_keeps_the_legal_shortlist_choice(monkeypatch):
     assert decision.partition_id == layouts.ids[leader]
     assert decision.expected_wins == 3
     assert valid(hand, decision.layout, layouts.rules)
+
+
+def test_downside_summary_counts_deals_and_preserves_opposing_population_effects():
+    def measurement(first, second):
+        rows = {'reference': first, 'focused': second}
+        return {'realized_wins_by_row': rows,
+                'realized_rows_won': {population: sum(wins) for population, wins in rows.items()}}
+
+    unguarded = measurement([2, 1, 1], [1, 1, 1])
+    guarded = measurement([0, 1, 1], [2, 2, 2])
+    rows = [
+        research_experiments.paired_outcome(1, 2, unguarded, guarded),
+        research_experiments.paired_outcome(2, 1, unguarded, unguarded),
+    ]
+    report = research_experiments.summarize_downside(rows)
+
+    assert report['overall']['n'] == 2
+    assert report['overall']['mean'] == .25
+    assert report['by_population']['reference']['mean'] == -1
+    assert report['by_population']['focused']['mean'] == 1.5
+    assert report['by_duplicate_group']['duplicate_heavy']['mean'] == .5
+    assert report['by_duplicate_group']['other']['mean'] == 0
+    assert report['by_duplicate_group']['duplicate_heavy']['low'] is None
+    assert report['by_row']['front']['mean'] == -.25
+    assert report['worst_example']['delta'] == {'total': -2, 'front': -2, 'middle': 0, 'back': 0}
+    assert report['best_example']['delta']['total'] == 3
+    empty_group = research_experiments.summarize_downside(rows[:1])['by_duplicate_group']['other']
+    assert empty_group['n'] == 0
+    assert empty_group['mean'] is empty_group['worst_delta'] is None
+
+
+def test_downside_scores_actual_tables_after_both_policies_share_the_sample(monkeypatch):
+    decisions = []
+    actual_score = research_experiments.score_table
+
+    def candidate(layouts, mixture, rng, sampled, *, shortlist_size, fallback):
+        decisions.append((shortlist_size, fallback, layouts, sampled))
+        return decide(layouts, mixture, rng, sampled, shortlist_size=shortlist_size, fallback=fallback)
+
+    def score(*args):
+        assert len(decisions) == 4
+        return actual_score(*args)
+
+    monkeypatch.setattr(research_experiments, 'decide', candidate)
+    monkeypatch.setattr(research_experiments, 'score_table', score)
+    report = research_experiments.compare_shortlist(deals=1, budget=2, seed=9182,
+                                                    shortlist_sizes=[16, 96], fallback=True, downside=True)
+    assert [entry[:2] for entry in decisions] == [(16, False), (16, True), (96, False), (96, True)]
+    assert all(layouts is decisions[0][2] and sampled is decisions[0][3] for _, _, layouts, sampled in decisions)
+    for size in ('16', '96'):
+        result = report['downside']['by_shortlist_size'][size]
+        assert result['overall']['n'] == 1
+        comparison, = result['comparisons']
+        for population, delta in comparison['by_population'].items():
+            assert result['by_population'][population]['mean'] == delta['total']
+            assert sum(delta[name] for name in ('front', 'middle', 'back')) == delta['total']

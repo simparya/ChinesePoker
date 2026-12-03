@@ -22,7 +22,7 @@ Both entrypoints use Indianapolis local time, including daylight saving time, an
 | Monday | Identify which kinds of deals drive shortlist overhead | Candidate counts, timings and sampled regret by legal layout count and duplicate faces |
 | Tuesday | Measure and reduce the remaining directional ranking cost | Same ordered shortlist, including ties at the ranking cutoff |
 | Wednesday | Measure how often the fallback pays off | Paired examples of improvement, unnecessary rechecks and any missed omissions |
-| Thursday | Compare population and duplicate-heavy downside | Paired deal-level results that include adverse cases |
+| Thursday | Check whether downside patterns recur on fresh development seeds | Population and duplicate-group results by seed, including adverse examples |
 | Friday | Freeze and document the experimental candidate | Preregisterable design, reproduction instructions and known failure modes |
 | Saturday | Run a paired evaluation of the integrated candidate | Exact revision smoke report and an experimental integration draft for independent review |
 
@@ -54,6 +54,15 @@ A perfect sampled score needs no recheck. The report's candidate count then desc
 layouts scored. The heuristic can miss omissions when the shortlist has a
 clear lead. Evaluate the cost and realized scores before considering it for
 promotion.
+
+Use `--downside` to compare the fallback and the unguarded shortlist in
+one run. Deltas are fallback minus unguarded realized row wins. The report
+shows separate results by population, row, and duplicate-face group,
+including its worst and best deal-population examples. A duplicate-heavy
+hand has at least two extra physical copies of faces. Pooled results average
+the populations within each deal before summarizing, and `n` counts deals.
+The development intervals are descriptive. Empty groups have no estimate,
+and a one-deal group has no interval.
 
 ## Benchmark and reporting
 

@@ -64,8 +64,8 @@
       },
       {
         "id": "day-4",
-        "title": "Stratify development failures by opponent and deal",
-        "description": "Add development diagnostics that show paired harm by opponent population, duplicate-heavy hands and early rows.",
+        "title": "Check whether downside patterns recur on fresh development seeds",
+        "description": "Compare the existing downside report across independent development seeds to check whether population and duplicate-group effects recur.",
         "depends_on": [
           "day-3"
         ],
