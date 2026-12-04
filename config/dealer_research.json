@@ -81,8 +81,8 @@
       },
       {
         "id": "day-5",
-        "title": "Freeze the pruning challenger for paired review",
-        "description": "Document the bounded candidate and its remaining failure modes. Prepare an independent frozen evaluation design without peeking at the final sample.",
+        "title": "Verify the frozen challenger handoff",
+        "description": "Check the preregistration and exact-revision smoke workflow and record its outcome in the handoff without accessing any held-out data.",
         "depends_on": [
           "day-4"
         ],

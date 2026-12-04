@@ -34,6 +34,12 @@ def paired_interval(summary, deals):
     return mean, low
 
 
+def validate_research_week(week):
+    match = re.fullmatch(r'([0-9]{4})-([0-9]{2})', week)
+    require(match, 'Research week must use YYYY-WW')
+    date.fromisocalendar(int(match[1]), int(match[2]), 1)
+
+
 def check_registration(report, registration):
     require(type(report['version']) is int and type(registration['version']) is int
             and report['version'] == registration['version'] == 1 and report['purpose'] == 'heldout',
@@ -44,9 +50,7 @@ def check_registration(report, registration):
     require(isinstance(rules, dict) and Rules(**rules).metadata() == rules,
             'Record all rule settings explicitly')
     week = registration['research_week']
-    match = re.fullmatch(r'([0-9]{4})-([0-9]{2})', week)
-    require(match, 'Research week must use YYYY-WW')
-    date.fromisocalendar(int(match[1]), int(match[2]), 1)
+    validate_research_week(week)
     for key in ('champion_sha', 'challenger_sha', 'referee_sha'):
         require(re.fullmatch(r'[0-9a-f]{40}', report[key]), 'Use full immutable revision SHAs')
     require(report['challenger_sha'] != report['champion_sha'],
@@ -74,18 +78,22 @@ def check_registration(report, registration):
             'research_week': week}
 
 
-def check_promotion(report, registration, qa):
-    require(qa['challenger_sha'] == report['challenger_sha'] and
-            all(qa.get(key) is True for key in REVIEW_FIELDS),
-            'Independent QA and hidden-information review must cover the candidate revision')
-    limits = registration['promotion']
-    deals = report['deals']
+def validate_promotion_limits(deals, limits):
     min_deals = limits['min_deals']
     require(type(deals) is int and type(min_deals) is int and deals >= min_deals >= 30,
             'Promotion requires at least 30 independent held-out deals and the registered sample minimum')
     for key, bounds in {'min_effect': (0, 9), 'max_population_loss': (0, 9), 'max_tail_loss': (0, 9),
                         'max_latency_ratio': (1, 100), 'max_p95_latency_seconds': (0, 3600)}.items():
         require(number(limits[key], *bounds), f'Invalid preregistered {key}')
+
+
+def check_promotion(report, registration, qa):
+    require(qa['challenger_sha'] == report['challenger_sha'] and
+            all(qa.get(key) is True for key in REVIEW_FIELDS),
+            'Independent QA and hidden-information review must cover the candidate revision')
+    limits = registration['promotion']
+    deals = report['deals']
+    validate_promotion_limits(deals, limits)
     mean, low = paired_interval(report['paired'], deals)
     require(low > 0 and mean >= limits['min_effect'], 'Primary paired improvement is inconclusive or too small')
     populations = report['by_population']

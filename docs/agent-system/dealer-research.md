@@ -23,7 +23,7 @@ Both entrypoints use Indianapolis local time, including daylight saving time, an
 | Tuesday | Measure and reduce the remaining directional ranking cost | Same ordered shortlist, including ties at the ranking cutoff |
 | Wednesday | Measure how often the fallback pays off | Paired examples of improvement, unnecessary rechecks and any missed omissions |
 | Thursday | Check whether downside patterns recur on fresh development seeds | Population and duplicate-group results by seed, including adverse examples |
-| Friday | Freeze and document the experimental candidate | Preregisterable design, reproduction instructions and known failure modes |
+| Friday | Verify the frozen challenger handoff | Preregistration smoke, pinned evaluation commands and known failure modes |
 | Saturday | Run a paired evaluation of the integrated candidate | Exact revision smoke report and an experimental integration draft for independent review |
 
 The coordinator's planning, prioritization and recovery checks are deterministic. The existing coding agent receives one narrow strategic task, and the existing independent reviewer owns algorithm, poker-domain and adversarial checks. The separate local benchmark measures both policies and the promotion reviewer applies a predeclared statistical gate. The scoped publisher records the approved patch and opens a draft. The parent issue keeps the plan across runner terminations. The weekly branch and PR merges are the durable evidence of implementation progress. The parent lists all daily subtasks. Individual child issues open when their tasks become eligible, within the existing issue creation cap. The existing Actions state artifacts cache retries and planning reservations. Retain them across the budget window and inspect the run records if budget history cannot be recovered. These are distinct responsibilities. Hosted research does not launch a separate paid process for each specialist. [Existing QA protocol](../qa/agent-network.md)
@@ -85,52 +85,21 @@ The built-in benchmark defaults to three independent deals and four scenarios pe
 
 Before scoring final held-out data, freeze the champion and challenger SHAs, rules, seed, sample size, budget, populations and decision thresholds. Keep the registration in a durable record and keep the final seed unavailable to development. Set an independent minimum of at least 30 deals and consider whether the supported maximum yields adequate precision for the effect of interest. Record one designated final experiment per research week and keep its identities in the durable ledger, including negative or inconclusive results. Design candidate selection, development tuning and repeated comparisons before the final run. More than one formal promotion comparison requires an independently reviewed multiplicity plan.
 
-A registration record uses this shape. Replace all example values with the actual preregistration. Use the values established by a smoke run in the same referee environment for the methods, opponent design and environment fields. Use a separate, fresh seed for the final run.
+Use the [pruning challenger handoff](../research/pruning-reliability.md) to
+create the registration on the pinned referee before evaluating any held-out
+tables. The registration command reads the champion's archived rules and the
+referee's environment and opponent design. The independent evaluator supplies
+the fresh seed and reviews the thresholds before saving the record privately.
 
-```json
-{
-  "version": 1,
-  "research_week": "2026-49",
-  "champion_sha": "<full commit SHA>",
-  "challenger_sha": "<full commit SHA>",
-  "referee_sha": "<full commit SHA>",
-  "methods": {"champion": "full", "challenger": "experimental"},
-  "rules": {"five_of_a_kind": "forbidden", "duplicate_faces": "allow", "equal_rows_legal": true},
-  "seed": 90231,
-  "deals": 40,
-  "budget": 16,
-  "opponent_mc_budget": 4,
-  "opponent_policies": {
-    "reference": ["random", "greedy", "balanced"],
-    "row_focused": ["front", "middle", "balanced"],
-    "monte_carlo": ["mc", "mc", "mc"]
-  },
-  "hypothetical_mixture": {"random": 0.2, "greedy": 0.2, "balanced": 0.2, "front": 0.2, "middle": 0.2},
-  "environment": {
-    "python": "<exact version>",
-    "platform": "<exact runner>",
-    "dependencies": {"numpy": "<version>", "scipy": "<version>", "PyYAML": "<version>"}
-  },
-  "populations": ["reference", "row_focused", "monte_carlo"],
-  "promotion": {
-    "min_deals": 40,
-    "min_effect": 0.1,
-    "max_population_loss": 0.25,
-    "max_tail_loss": 0,
-    "max_latency_ratio": 1.25,
-    "max_p95_latency_seconds": 2
-  }
-}
-```
-
-Run the same benchmark with `--purpose heldout`, the registered values and `--challenger-method experimental` for a candidate entrypoint. Independent QA supplies a JSON record with `challenger_sha`, `independent_review`, `checks_passed` and `no_hidden_information`. Preserve supporting review and test records separately. Run:
+Run the benchmark with `--purpose heldout`, the registered settings and
+`--challenger-method experimental` for the experimental entry point. Independent QA supplies a JSON record with `challenger_sha`, `independent_review`, `checks_passed` and `no_hidden_information`. Preserve supporting review and test records separately. Run:
 
 ```sh
 python -m automation.research_promotion --report final-report.json \
   --registration registration.json --qa independent-qa.json --state /durable/qa/research-ledger.json
 ```
 
-Use `--new-state` only to initialize a new authorized ledger. The local ledger requires durable storage and backup independent of a runner or ephemeral artifact. Coordinate one trusted ledger per project. The advisory CLI verifies the registered fields and records against that ledger. It cannot establish registration time or coordinate separate copies. A registered run consumes its holdout identity even if it fails the statistical gate. An eligible result means positive paired evidence, passed review and guardrails, and readiness for human consideration. It does not change Git refs, application settings or the live policy. The statistical gate ships as a companion change to the scheduling pipeline. If a separately approved production promotion regresses, review and revert that promotion commit to restore the previous pinned champion.
+Use `--new-state` only to initialize a new authorized ledger. The local ledger requires durable storage and backup independent of a runner or ephemeral artifact. Coordinate one trusted ledger per project. The advisory CLI verifies the registered fields and records against that ledger. It cannot establish registration time or coordinate separate copies. A registered run consumes its holdout identity even if it fails the statistical gate. An eligible result means positive paired evidence, passed review and guardrails, and readiness for human consideration. It does not change Git refs, application settings or the live policy. If a separately approved production promotion regresses, review and revert that promotion commit to restore the previous pinned champion.
 
 ## Activation and resource limits
 

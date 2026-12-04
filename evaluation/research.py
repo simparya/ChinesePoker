@@ -30,6 +30,8 @@ POPULATIONS = {
 }
 ROOT = Path(__file__).resolve().parents[1]
 MAX_DEALS, MAX_BUDGET, MAX_SECONDS = 64, 24, 900
+DEVELOPMENT_SEEDS = frozenset({9182, 82001})
+OPPONENT_MC_BUDGET = 4
 
 # Only dealer hands and hypothetical ranks are supplied to a policy subprocess.
 # The realized table stays in the referee. Fresh interpreters prevent import and
@@ -107,7 +109,7 @@ def cases(rules, deals, budget, seed, remaining):
         ranks = scenarios(hands[0], rules, DEFAULT_MIXTURE, np.random.default_rng(hypothetical_seed), budget)
         observations.append((hands[0], ranks.tolist(), int(policy_seed.generate_state(1)[0])))
         tables.append((hands, {
-            key: [arrange(hand, name, rules, actual_rng, 4) for hand, name in zip(hands[1:], population)]
+            key: [arrange(hand, name, rules, actual_rng, OPPONENT_MC_BUDGET) for hand, name in zip(hands[1:], population)]
             for key, population in POPULATIONS.items()
         }))
     return observations, tables
@@ -160,15 +162,42 @@ def summarize(tables, runs, rules):
     return metrics, paired, by_population
 
 
-def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='smoke',
-              challenger_method='full', max_seconds=180, root=ROOT):
+def validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds):
     if not (2 <= deals <= MAX_DEALS and 2 <= budget <= MAX_BUDGET and 0 <= seed < 2**32
             and 1 <= max_seconds <= MAX_SECONDS):
         raise ValueError('Experiment outside supported bounds')
     if purpose not in ('smoke', 'heldout') or challenger_method not in ('full', 'pruned', 'experimental'):
         raise ValueError('Unknown experiment purpose or method')
-    if purpose == 'heldout' and (seed == 82001 or deals < 30):
+    if purpose == 'heldout' and (seed in DEVELOPMENT_SEEDS or deals < 30):
         raise ValueError('Held-out trials require an independently registered seed and at least 30 deals')
+
+
+def pinned_revisions(root, champion, challenger, *, extra_referee_files=()):
+    champion, challenger = resolve(root, champion), resolve(root, challenger)
+    referee = _git(root, 'rev-parse', 'HEAD').decode().strip()
+    referee_files = ('evaluation/research.py', *extra_referee_files)
+    tracked = _git(root, 'ls-files', '--error-unmatch', *referee_files)
+    if not tracked or _git(root, 'status', '--porcelain', '--untracked-files=all',
+                           '--', 'agents', 'game', 'evaluation/metrics.py', *referee_files):
+        raise ValueError('Use a committed, clean referee checkout')
+    return {'champion_sha': champion, 'challenger_sha': challenger, 'referee_sha': referee}
+
+
+def experiment_design(rules, deals, budget, seed):
+    return {'rules': rules.metadata(), 'seed': seed, 'deals': deals, 'budget': budget,
+            'opponent_mc_budget': OPPONENT_MC_BUDGET, 'populations': list(POPULATIONS),
+            'opponent_policies': {name: list(policies) for name, policies in POPULATIONS.items()},
+            'hypothetical_mixture': dict(DEFAULT_MIXTURE)}
+
+
+def experiment_environment():
+    return {'python': platform.python_version(), 'platform': platform.platform(),
+            'dependencies': {name: version(name) for name in ('numpy', 'scipy', 'PyYAML')}}
+
+
+def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='smoke',
+              challenger_method='full', max_seconds=180, root=ROOT):
+    validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds)
 
     started = time.monotonic()
 
@@ -178,22 +207,14 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
             raise TimeoutError('Research runtime budget exhausted')
         return seconds
 
-    champion, challenger = resolve(root, champion), resolve(root, challenger)
-    referee = _git(root, 'rev-parse', 'HEAD').decode().strip()
-    tracked = _git(root, 'ls-files', '--error-unmatch', 'evaluation/research.py')
-    if not tracked or _git(root, 'status', '--porcelain', '--untracked-files=all',
-                           '--', 'agents', 'game', 'evaluation/research.py', 'evaluation/metrics.py'):
-        raise ValueError('Use a committed, clean referee checkout')
+    identities = pinned_revisions(root, champion, challenger)
     with tempfile.TemporaryDirectory(prefix='dealer-benchmark-') as temporary:
         snapshots = {name: Path(temporary) / name for name in ('champion', 'challenger')}
         for name, commit in (('champion', champion), ('challenger', challenger)):
             export_revision(root, commit, snapshots[name])
         rules = load_rules(snapshots['champion'] / 'config/rules.yaml')
         observations, tables = cases(rules, deals, budget, seed, remaining)
-        identities = {'champion_sha': champion, 'challenger_sha': challenger, 'referee_sha': referee}
-        design = {'rules': rules.metadata(), 'seed': seed, 'deals': deals, 'budget': budget,
-                  'opponent_mc_budget': 4, 'populations': list(POPULATIONS),
-                  'opponent_policies': POPULATIONS, 'hypothetical_mixture': DEFAULT_MIXTURE}
+        design = experiment_design(rules, deals, budget, seed)
         encoded = json.dumps([design, observations, tables], sort_keys=True, separators=(',', ':'))
         manifest = hashlib.sha256(encoded.encode()).hexdigest()
         shared = {'rules': rules.metadata(), 'mixture': DEFAULT_MIXTURE, 'observations': observations}
@@ -204,8 +225,7 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
     return {
         'version': 1, 'purpose': purpose, **identities, **design, 'manifest_sha256': manifest,
         'methods': {'champion': 'full', 'challenger': challenger_method},
-        'environment': {'python': platform.python_version(), 'platform': platform.platform(),
-                        'dependencies': {name: version(name) for name in ('numpy', 'scipy', 'PyYAML')}},
+        'environment': experiment_environment(),
         'policies': metrics, 'paired': paired, 'by_population': by_population,
         'elapsed_seconds': time.monotonic() - started,
     }
