@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import sys
 
@@ -85,7 +86,7 @@ def test_registration_rejects_same_revision_or_missing_experimental_policy(archi
         registration.register(CHAMPION, CHALLENGER, research_week=WEEK, seed=SEED)
 
 
-def test_cli_writes_private_registration_once(archives, tmp_path, monkeypatch):
+def test_cli_verifies_a_matching_private_registration_on_retry(archives, tmp_path, monkeypatch, capsys):
     path = tmp_path / 'registration.json'
     seed_file = tmp_path / 'heldout-seed.txt'
     seed_file.write_text(f'{SEED}\n', encoding='ascii')
@@ -94,15 +95,18 @@ def test_cli_writes_private_registration_once(archives, tmp_path, monkeypatch):
         '--research-week', WEEK, '--seed-file', str(seed_file), '--max-tail-loss', '.2', '--output', str(path),
     ])
     registration.main()
+    assert capsys.readouterr().out == 'Registration saved.\n'
     if sys.platform != 'win32':
         assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
     original = path.read_bytes()
     result = json.loads(original)
     assert result['seed'] == SEED
     assert result['promotion']['max_tail_loss'] == .2
-    with pytest.raises(SystemExit, match='1'):
-        registration.main()
+    inode = path.stat().st_ino
+    registration.main()
+    assert 'Verified the existing registration' in capsys.readouterr().out
     assert path.read_bytes() == original
+    assert path.stat().st_ino == inode
 
 
 def test_registration_resolves_both_snapshot_paths_under_a_symlinked_temp_root(archives, tmp_path, monkeypatch):
@@ -160,3 +164,39 @@ def test_cli_rejects_malformed_seed_without_printing_its_contents(tmp_path, monk
         registration.main()
     assert str(SEED) not in capsys.readouterr().err
     assert not output.exists()
+
+
+
+def test_failed_directory_sync_is_recovered_by_verifying_the_link(tmp_path, monkeypatch):
+    output = tmp_path / 'registration.json'
+    record = {'version': 1, 'seed': SEED}
+    syncs = []
+    real_fsync = os.fsync
+
+    def fsync(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            syncs.append('directory')
+            assert json.loads(output.read_text()) == record
+            if syncs.count('directory') == 1:
+                raise OSError('Synthetic failure after linking')
+        else:
+            syncs.append('file')
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(registration.os, 'fsync', fsync)
+    with pytest.raises(OSError, match='Synthetic failure after linking'):
+        registration.write_registration(output, record)
+    inode = output.stat().st_ino
+    assert registration.write_registration(output, record) is False
+    assert output.stat().st_ino == inode
+    assert syncs == ['file', 'directory', 'file', 'file', 'directory']
+
+
+@pytest.mark.parametrize('previous', ['{}', '{"version":'], ids=['different', 'incomplete'])
+def test_existing_registration_must_match_before_retry_succeeds(tmp_path, previous):
+    output = tmp_path / 'registration.json'
+    output.write_text(previous)
+    output.chmod(0o600)
+    with pytest.raises(ValueError, match='Existing registration does not match'):
+        registration.write_registration(output, {'version': 1, 'seed': SEED})
+    assert output.read_text() == previous

@@ -35,8 +35,16 @@ The command checks the revisions and archives without executing policy code or
 generating tables. The seed stays out of the registration command's arguments.
 The command rejects built-in development seeds and publishes the completed JSON
 with owner-only permissions on POSIX. Use a destination that supports hard
-links. Independent seed selection, registration timing, and durable custody
-are evaluator responsibilities.
+links and directory synchronization. The command syncs the record and its
+parent directory before reporting success.
+
+If acknowledgment is interrupted before scoring, retry the same command with
+the original inputs and destination. It verifies an exact match against any
+existing private record and preserves the original. A different, incomplete,
+or unsafe destination requires manual recovery. A match verifies the contents.
+Keep independent evidence of when the original registration was recorded.
+If the registration is missing after scoring, use a trusted pre-scoring copy.
+Creating a new record afterward cannot establish preregistration.
 
 The example registers 40 independent deals and 16 shared scenarios per decision.
 The defaults require a mean gain of 0.10 row wins per deal, a positive 95%

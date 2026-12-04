@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
 # Handle errors from the shared Git helpers.
 from subprocess import SubprocessError  # nosec B404
 from tempfile import TemporaryDirectory
@@ -66,16 +67,43 @@ def read_seed(path):
     return int(seed)
 
 
+def verify_existing(directory, name, expected):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        mode = os.fstat(descriptor).st_mode
+        if not stat.S_ISREG(mode) or mode & 0o077:
+            raise ValueError('Existing destination is not a private registration file')
+        with os.fdopen(descriptor, 'rb', closefd=False) as stream:
+            if stream.read(len(expected) + 1) != expected:
+                raise ValueError('Existing registration does not match the request')
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write_registration(output, registration):
+    """Publish a new registration or verify a matching retry."""
     # Stage beside the destination so linking is atomic and refuses replacement.
-    with TemporaryDirectory(prefix='.dealer-registration-', dir=output.parent) as temporary:
-        pending = Path(temporary) / 'registration.json'
-        with open(pending, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
-            json.dump(registration, stream, indent=2, allow_nan=False)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(pending, output)
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with TemporaryDirectory(prefix='.dealer-registration-', dir=output.parent) as temporary:
+            pending = Path(temporary) / 'registration.json'
+            with open(pending, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+                json.dump(registration, stream, indent=2, allow_nan=False)
+                stream.write('\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            try:
+                os.link(pending, output.name, dst_dir_fd=directory)
+                created = True
+            except FileExistsError:
+                verify_existing(directory, output.name, pending.read_bytes())
+                created = False
+        # The file sync makes its bytes durable. The directory sync persists its name.
+        os.fsync(directory)
+        return created
+    finally:
+        os.close(directory)
 
 
 def main():
@@ -96,9 +124,10 @@ def main():
     try:
         seed = read_seed(options.pop('seed_file'))
         registration = register(**options, seed=seed, promotion=limits)
-        write_registration(output, registration)
+        created = write_registration(output, registration)
     except (OSError, ValueError, RuntimeError, SubprocessError) as error:
         parser.exit(1, f'Registration blocked. {error}\n')
+    print('Registration saved.' if created else 'Verified the existing registration. Confirm it predates scoring.')
 
 
 if __name__ == '__main__':
