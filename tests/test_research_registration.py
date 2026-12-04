@@ -87,16 +87,76 @@ def test_registration_rejects_same_revision_or_missing_experimental_policy(archi
 
 def test_cli_writes_private_registration_once(archives, tmp_path, monkeypatch):
     path = tmp_path / 'registration.json'
+    seed_file = tmp_path / 'heldout-seed.txt'
+    seed_file.write_text(f'{SEED}\n', encoding='ascii')
     monkeypatch.setattr(sys, 'argv', [
         'research_registration', '--champion', CHAMPION, '--challenger', CHALLENGER,
-        '--research-week', WEEK, '--seed', str(SEED), '--max-tail-loss', '.2', '--output', str(path),
+        '--research-week', WEEK, '--seed-file', str(seed_file), '--max-tail-loss', '.2', '--output', str(path),
     ])
     registration.main()
     if sys.platform != 'win32':
         assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
     original = path.read_bytes()
     result = json.loads(original)
+    assert result['seed'] == SEED
     assert result['promotion']['max_tail_loss'] == .2
     with pytest.raises(SystemExit, match='1'):
         registration.main()
     assert path.read_bytes() == original
+
+
+def test_registration_resolves_both_snapshot_paths_under_a_symlinked_temp_root(archives, tmp_path, monkeypatch):
+    actual = tmp_path / 'actual'
+    actual.mkdir()
+    alias = tmp_path / 'alias'
+    try:
+        alias.symlink_to(actual, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f'Temporary directory symlinks unavailable: {error}')
+    temporary_directory = registration.TemporaryDirectory
+    monkeypatch.setattr(registration, 'TemporaryDirectory', lambda **kwargs: temporary_directory(dir=alias, **kwargs))
+    snapshots = []
+
+    def archive(root, sha, target):
+        assert target.parent.parent == actual.resolve()
+        assert target == target.resolve()
+        snapshots.append(target.name)
+        archives(root, sha, target)
+
+    monkeypatch.setattr(registration, 'export_revision', archive)
+    registration.register(CHAMPION, CHALLENGER, research_week=WEEK, seed=SEED)
+    assert snapshots == ['champion', 'challenger']
+
+
+def test_registration_write_failure_preserves_destination_for_retry(tmp_path, monkeypatch):
+    output = tmp_path / 'registration.json'
+    record = {'version': 1, 'seed': SEED}
+
+    def interrupted(data, stream, **options):
+        stream.write('{"version":')
+        assert not output.exists()
+        raise OSError('Synthetic interrupted write')
+
+    with monkeypatch.context() as context:
+        context.setattr(registration.json, 'dump', interrupted)
+        with pytest.raises(OSError, match='Synthetic interrupted write'):
+            registration.write_registration(output, record)
+
+    assert list(tmp_path.iterdir()) == []
+    registration.write_registration(output, record)
+    assert json.loads(output.read_text()) == record
+
+
+def test_cli_rejects_malformed_seed_without_printing_its_contents(tmp_path, monkeypatch, capsys):
+    seed_file = tmp_path / 'heldout-seed.txt'
+    private_content = f'{SEED} malformed'
+    seed_file.write_text(private_content, encoding='ascii')
+    output = tmp_path / 'registration.json'
+    monkeypatch.setattr(sys, 'argv', [
+        'research_registration', '--champion', CHAMPION, '--challenger', CHALLENGER,
+        '--research-week', WEEK, '--seed-file', str(seed_file), '--output', str(output),
+    ])
+    with pytest.raises(SystemExit, match='1'):
+        registration.main()
+    assert str(SEED) not in capsys.readouterr().err
+    assert not output.exists()

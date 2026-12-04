@@ -44,8 +44,9 @@ def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
     revisions = pinned_revisions(root, champion, challenger,
                                  extra_referee_files=('evaluation/research_registration.py',))
     with TemporaryDirectory(prefix='dealer-registration-') as temporary:
-        champion_path = Path(temporary) / 'champion'
-        challenger_path = Path(temporary) / 'challenger'
+        snapshot_root = Path(temporary).resolve()
+        champion_path = snapshot_root / 'champion'
+        challenger_path = snapshot_root / 'challenger'
         export_revision(root, revisions['champion_sha'], champion_path)
         export_revision(root, revisions['challenger_sha'], challenger_path)
         rules = load_rules(champion_path / 'config/rules.yaml')
@@ -58,12 +59,31 @@ def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
     }
 
 
+def read_seed(path):
+    seed = path.read_text(encoding='ascii').strip()
+    if not seed.isdecimal() or len(seed) > 10:
+        raise ValueError('The seed file must contain one unsigned 32-bit decimal integer')
+    return int(seed)
+
+
+def write_registration(output, registration):
+    # Stage beside the destination so linking is atomic and refuses replacement.
+    with TemporaryDirectory(prefix='.dealer-registration-', dir=output.parent) as temporary:
+        pending = Path(temporary) / 'registration.json'
+        with open(pending, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+            json.dump(registration, stream, indent=2, allow_nan=False)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(pending, output)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--champion', required=True)
     parser.add_argument('--challenger', required=True)
     parser.add_argument('--research-week', required=True, metavar='YYYY-WW')
-    parser.add_argument('--seed', type=int, required=True, help='fresh seed chosen by the independent reviewer')
+    parser.add_argument('--seed-file', type=Path, required=True, help='private file containing the held-out seed')
     parser.add_argument('--deals', type=int, default=40)
     parser.add_argument('--budget', type=int, default=16)
     parser.add_argument('--challenger-method', choices=('full', 'pruned', 'experimental'), default='experimental')
@@ -74,10 +94,9 @@ def main():
     output = options.pop('output')
     limits = {name: options.pop(name) for name in DEFAULT_LIMITS}
     try:
-        registration = register(**options, promotion=limits)
-        with open(output, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
-            json.dump(registration, stream, indent=2, allow_nan=False)
-            stream.write('\n')
+        seed = read_seed(options.pop('seed_file'))
+        registration = register(**options, seed=seed, promotion=limits)
+        write_registration(output, registration)
     except (OSError, ValueError, RuntimeError, SubprocessError) as error:
         parser.exit(1, f'Registration blocked. {error}\n')
 

@@ -19,21 +19,24 @@ comparison questions, and some deals are shared.
 
 From a clean committed referee checkout on Linux or macOS, obtain the full
 champion and challenger SHAs. Choose an independent seed privately and set
-`CHAMPION_SHA`, `CHALLENGER_SHA`, `RESEARCH_WEEK` (ISO year and week), and
-`HELDOUT_SEED` in the local shell. Keep the seed and registration in private,
+`CHAMPION_SHA`, `CHALLENGER_SHA`, and `RESEARCH_WEEK` (ISO year and week)
+in the local shell. Write the seed as a decimal integer in a private file and
+set `HELDOUT_SEED_FILE` to that file's path. Keep both files in private,
 durable review storage and use a fresh output path. Register the candidate
 before generating or scoring any held-out tables.
 
 ```sh
-python -m evaluation.research_registration --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" --research-week "$RESEARCH_WEEK" --seed "$HELDOUT_SEED" --deals 40 --budget 16 --output registration.json
+python -m evaluation.research_registration --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" --research-week "$RESEARCH_WEEK" --seed-file "$HELDOUT_SEED_FILE" --deals 40 --budget 16 --output registration.json
 ```
 
 The registration records the referee commit and dependency versions, the
 champion's archived rules, and the referee's opponent populations and mixture.
 The command checks the revisions and archives without executing policy code or
-generating tables. It rejects built-in development seeds and creates a new file
-exclusively with owner-only permissions on POSIX. Independent seed selection,
-registration timing, and durable custody are evaluator responsibilities.
+generating tables. The seed stays out of the registration command's arguments.
+The command rejects built-in development seeds and publishes the completed JSON
+with owner-only permissions on POSIX. Use a destination that supports hard
+links. Independent seed selection, registration timing, and durable custody
+are evaluator responsibilities.
 
 The example registers 40 independent deals and 16 shared scenarios per decision.
 The defaults require a mean gain of 0.10 row wins per deal, a positive 95%
@@ -47,10 +50,11 @@ to see the available overrides.
 ## Run and review the registered design
 
 Use the same referee revision and dependency environment. Repeat the registered
-arguments and leave the final output with the evaluator.
+arguments from the evaluator's private environment. The benchmark receives the
+seed as an argument at scoring time. Keep the final output with the evaluator.
 
 ```sh
-python -m evaluation.research --purpose heldout --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" --challenger-method experimental --seed "$HELDOUT_SEED" --deals 40 --budget 16 --output final-report.json
+python -m evaluation.research --purpose heldout --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" --challenger-method experimental --seed "$(cat "$HELDOUT_SEED_FILE")" --deals 40 --budget 16 --output final-report.json
 ```
 
 Submit the report and registration to the [advisory promotion gate](../agent-system/dealer-research.md#advisory-promotion)
