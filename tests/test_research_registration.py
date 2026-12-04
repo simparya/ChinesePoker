@@ -1,0 +1,102 @@
+import json
+import stat
+import sys
+
+import pytest
+
+from automation.research_promotion import REGISTRATION_FIELDS, check_registration
+from evaluation import research, research_registration as registration
+
+
+CHAMPION = 'a' * 40
+CHALLENGER = 'b' * 40
+REFEREE = 'c' * 40
+PINNED = {'champion_sha': CHAMPION, 'challenger_sha': CHALLENGER, 'referee_sha': REFEREE}
+WEEK = '2026-49'
+SEED = 280491
+
+
+@pytest.fixture
+def archives(monkeypatch):
+    def pins(root, champion, challenger, *, extra_referee_files):
+        assert (champion, challenger) == (CHAMPION, CHALLENGER)
+        assert extra_referee_files == ('evaluation/research_registration.py',)
+        return PINNED
+
+    def archive(root, sha, target):
+        if sha == CHAMPION:
+            path = target / 'config/rules.yaml'
+            path.parent.mkdir(parents=True)
+            path.write_text('five_of_a_kind: highest\nduplicate_faces: forbid_within_row\nequal_rows_legal: false\n')
+        else:
+            path = target / 'agents/research_candidate.py'
+            path.parent.mkdir(parents=True)
+            path.write_text('raise AssertionError("Registration must not execute the policy")\n')
+
+    monkeypatch.setattr(registration, 'pinned_revisions', pins)
+    monkeypatch.setattr(registration, 'export_revision', archive)
+    return archive
+
+
+def test_registration_freezes_applicable_design_without_sampling(archives, monkeypatch):
+    def unexpected(*args):
+        pytest.fail('Registration must not generate held-out cases')
+
+    monkeypatch.setattr(research, 'cases', unexpected)
+    result = registration.register(CHAMPION, CHALLENGER, research_week=WEEK, seed=SEED, budget=12)
+    assert {name: result[name] for name in PINNED} == PINNED
+    assert result['rules'] == {'five_of_a_kind': 'highest', 'duplicate_faces': 'forbid_within_row',
+                               'equal_rows_legal': False}
+    assert result['budget'] == 12
+    assert result['promotion']['min_deals'] == result['deals'] == 40
+    assert result['methods'] == {'champion': 'full', 'challenger': 'experimental'}
+    assert 'manifest_sha256' not in result
+    report = {name: result[name] for name in REGISTRATION_FIELDS}
+    report.update(purpose='heldout', manifest_sha256='d' * 64)
+    assert check_registration(report, result)['seed'] == SEED
+    report['budget'] += 1
+    with pytest.raises(ValueError, match='does not match registered'):
+        check_registration(report, result)
+
+
+@pytest.mark.parametrize('changes,detail', [
+    ({'seed': 9182}, 'independently registered seed'),
+    ({'seed': 82001}, 'independently registered seed'),
+    ({'deals': 29}, 'at least 30'),
+    ({'budget': 25}, 'outside supported bounds'),
+    ({'research_week': '２０２６-49'}, 'YYYY-WW'),
+    ({'promotion': {'max_latency_ratio': .9}}, 'Invalid preregistered max_latency_ratio'),
+], ids=['development-seed', 'smoke-seed', 'too-few-deals', 'too-many-scenarios', 'week-alias', 'invalid-latency'])
+def test_invalid_registration_is_rejected_before_export(changes, detail, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail('Invalid settings must fail before opening any revision')
+
+    monkeypatch.setattr(registration, 'pinned_revisions', unexpected)
+    with pytest.raises(ValueError, match=detail):
+        registration.register(CHAMPION, CHALLENGER, **({'research_week': WEEK, 'seed': SEED} | changes))
+
+
+def test_registration_rejects_same_revision_or_missing_experimental_policy(archives, monkeypatch):
+    with pytest.raises(ValueError, match='different revisions'):
+        registration.register(CHAMPION, CHAMPION, research_week=WEEK, seed=SEED)
+    monkeypatch.setattr(registration, 'export_revision',
+                        lambda root, sha, target: archives(root, sha, target) if sha == CHAMPION else None)
+    with pytest.raises(ValueError, match='no experimental entry point'):
+        registration.register(CHAMPION, CHALLENGER, research_week=WEEK, seed=SEED)
+
+
+def test_cli_writes_private_registration_once(archives, tmp_path, monkeypatch):
+    path = tmp_path / 'registration.json'
+    monkeypatch.setattr(sys, 'argv', [
+        'research_registration', '--champion', CHAMPION, '--challenger', CHALLENGER,
+        '--research-week', WEEK, '--seed', str(SEED), '--max-tail-loss', '.2', '--output', str(path),
+    ])
+    registration.main()
+    if sys.platform != 'win32':
+        assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
+    original = path.read_bytes()
+    result = json.loads(original)
+    assert result['promotion']['max_tail_loss'] == .2
+    with pytest.raises(SystemExit, match='1'):
+        registration.main()
+    assert path.read_bytes() == original
