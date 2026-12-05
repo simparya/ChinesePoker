@@ -204,7 +204,7 @@ def experiment_environment():
 
 
 def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='smoke',
-              challenger_method='full', max_seconds=180, root=ROOT, registration=None):
+              challenger_method='full', max_seconds=180, root=ROOT, registration=None, before_cases=None):
     validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds)
     if registration is not None and purpose != 'heldout':
         raise ValueError('A registration requires a held-out evaluation')
@@ -233,6 +233,9 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
         }
         if registration is not None and any(report[field] != registration[field] for field in REGISTRATION_FIELDS):
             raise ValueError('The registered design does not match this referee, policy pair, or environment')
+        if before_cases is not None:
+            remaining()
+            before_cases()
         observations, tables = cases(rules, deals, budget, seed, remaining)
         encoded = json.dumps([design, observations, tables], sort_keys=True, separators=(',', ':'))
         manifest = hashlib.sha256(encoded.encode()).hexdigest()
@@ -250,7 +253,7 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
     }
 
 
-def benchmark_registered(registration, *, max_seconds=180, root=ROOT):
+def benchmark_registered(registration, *, max_seconds=180, root=ROOT, before_cases=None):
     """Check a frozen design and score its exact held-out settings."""
     if (not isinstance(registration, dict) or type(registration.get('version')) is not int
             or registration['version'] != 1):
@@ -267,7 +270,7 @@ def benchmark_registered(registration, *, max_seconds=180, root=ROOT):
         registration['champion_sha'], registration['challenger_sha'],
         deals=registration['deals'], budget=registration['budget'], seed=registration['seed'],
         purpose='heldout', challenger_method=registration['methods']['challenger'],
-        max_seconds=max_seconds, root=root, registration=registration,
+        max_seconds=max_seconds, root=root, registration=registration, before_cases=before_cases,
     )
 
 
@@ -347,20 +350,40 @@ def main():
         parser.error('--registration supplies the revisions, seed, purpose, method, deals, and budget')
     if registration_path is None and not {'champion', 'challenger'} <= options.keys():
         parser.error('Supply --registration or both --champion and --challenger')
+    reserved = False
     try:
         if registration_path is not None:
             from evaluation.research_registration import RecordDurabilityError, check_report_destination, write_record
 
+            registration_path = registration_path.resolve()
             registration = json.loads(registration_path.read_text(encoding='utf-8'))
             if recover:
                 recover_registered_report(path, registration)
                 print('Verified and synced the existing report against the registration.')
                 return
+            marker = registration_path.with_name(registration_path.name + '.run.json')
+            already_reserved = 'This registration has a run marker. Keep it and reconcile the prior run before retrying.\n'
+            if path.resolve() == marker:
+                parser.error('Choose a report path separate from the run marker')
+            if marker.exists() or marker.is_symlink():
+                parser.exit(1, already_reserved)
+
+            def reserve():
+                nonlocal reserved
+                try:
+                    write_record(marker, {'version': 1, 'state': 'started', 'report': str(path.resolve())})
+                except FileExistsError:
+                    parser.exit(1, already_reserved)
+                except RecordDurabilityError:
+                    parser.exit(1, 'Run marker was linked but durability was not confirmed. '
+                                'Evaluation did not start. Keep the marker for review.\n')
+                reserved = True
+
             try:
                 check_report_destination(path)
             except OSError:
                 parser.exit(1, 'Report destination failed the hard-link or sync check. Evaluation did not start.\n')
-            report = benchmark_registered(registration, **options)
+            report = benchmark_registered(registration, before_cases=reserve, **options)
             try:
                 write_record(path, report)
             except RecordDurabilityError:
@@ -374,6 +397,8 @@ def main():
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
         if recover:
             parser.exit(1, 'Report recovery blocked. Keep the original evidence and check the report and registration.\n')
+        if reserved:
+            parser.exit(1, 'Registered run did not finish publishing. Keep its run marker and reconcile before retrying.\n')
         parser.exit(1, 'Research benchmark blocked. Check the registration, environment, revisions, and execution budget.\n')
 
 

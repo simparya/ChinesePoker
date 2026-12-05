@@ -92,8 +92,10 @@ def frozen_trial(monkeypatch):
 
 def test_registered_benchmark_uses_frozen_settings(frozen_trial, monkeypatch):
     methods = []
+    events = []
 
     def cases(rules, deals, budget, seed, remaining):
+        events.append('cases')
         assert rules.five_of_a_kind == 'highest'
         assert (deals, budget, seed) == (40, 16, frozen_trial['seed'])
         return [], []
@@ -105,8 +107,9 @@ def test_registered_benchmark_uses_frozen_settings(frozen_trial, monkeypatch):
     monkeypatch.setattr(research, 'cases', cases)
     monkeypatch.setattr(research, '_evaluate', evaluate)
     monkeypatch.setattr(research, 'summarize', lambda *args: ({}, {}, {}))
-    report = research.benchmark_registered(frozen_trial)
+    report = research.benchmark_registered(frozen_trial, before_cases=lambda: events.append('reserved'))
 
+    assert events == ['reserved', 'cases']
     assert report['purpose'] == 'heldout'
     assert methods == ['full', 'experimental']
     assert all(report[field] == frozen_trial[field] for field in research.REGISTRATION_FIELDS)
@@ -124,7 +127,7 @@ def test_registered_mismatch_stops_before_generating_cases(frozen_trial, field, 
 
     monkeypatch.setattr(research, 'cases', unexpected)
     with pytest.raises(ValueError, match='registered design does not match'):
-        research.benchmark_registered({**frozen_trial, field: change})
+        research.benchmark_registered({**frozen_trial, field: change}, before_cases=unexpected)
 
 
 def test_registered_manifest_mismatch_stops_before_policy_execution(frozen_trial, monkeypatch):
@@ -146,8 +149,9 @@ def test_registration_cli_disallows_overrides_and_writes_a_private_report(tmp_pa
     output = tmp_path / 'report.json'
     argv = ['research', '--registration', str(registration), '--output', str(output)]
 
-    def run(frozen, *, max_seconds):
+    def run(frozen, *, max_seconds, before_cases):
         assert frozen == {'seed': 280491} and max_seconds == 95
+        before_cases()
         return {'purpose': 'heldout'}
 
     monkeypatch.setattr(research, 'benchmark_registered', run)
@@ -207,8 +211,9 @@ def test_registered_report_sync_failure_is_distinguished_and_recoverable(
     started = False
     real_fsync = os.fsync
 
-    def benchmark(frozen):
+    def benchmark(frozen, *, before_cases):
         nonlocal started
+        before_cases()
         started = True
         return synthetic_heldout_report
 
@@ -227,14 +232,26 @@ def test_registered_report_sync_failure_is_distinguished_and_recoverable(
     error = capsys.readouterr().err
     assert ('durability was not confirmed' in error) == after_link
     assert output.exists() == after_link
-    if after_link:
+    marker = registration.with_name(registration.name + '.run.json')
+    assert json.loads(marker.read_text()) == {'version': 1, 'state': 'started', 'report': str(output)}
+    assert marker.stat().st_mode & 0o077 == 0
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('A reserved registration must not score again')
+
+    monkeypatch.setattr(research, 'benchmark_registered', unexpected)
+    if not after_link:
+        for name in ('report.json', 'alternate.json'):
+            retry = tmp_path / name
+            monkeypatch.setattr(sys, 'argv', [*argv[:-1], str(retry)])
+            with pytest.raises(SystemExit, match='1'):
+                research.main()
+            assert 'run marker' in capsys.readouterr().err
+            assert not retry.exists()
+    else:
         original = output.read_bytes()
         inode = output.stat().st_ino
 
-        def unexpected(*args, **kwargs):
-            pytest.fail('Report recovery must not score the held-out sample again')
-
-        monkeypatch.setattr(research, 'benchmark_registered', unexpected)
         with pytest.raises(SystemExit, match='2'):
             research.main()
         assert 'already exists' in capsys.readouterr().err
@@ -326,3 +343,35 @@ def test_report_recovery_requires_version_one_metrics(frozen_trial, synthetic_he
     with pytest.raises(ValueError, match='Invalid policy metrics'):
         research.recover_registered_report(output, frozen_trial)
     assert output.read_text(encoding='utf-8') == original
+
+
+
+def test_run_marker_sync_failure_stops_before_case_generation(tmp_path, monkeypatch, capsys):
+    import json
+    import os
+    import stat
+    import sys
+
+    registration = tmp_path / 'registration.json'
+    registration.write_text('{}', encoding='utf-8')
+    output = tmp_path / 'report.json'
+    marker = registration.with_name(registration.name + '.run.json')
+    original_sync = os.fsync
+
+    def sync(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode) and marker.exists():
+            raise OSError('Synthetic run marker sync failure')
+        original_sync(descriptor)
+
+    def benchmark(frozen, *, before_cases):
+        before_cases()
+        pytest.fail('Cases cannot start before the marker is synced')
+
+    monkeypatch.setattr(os, 'fsync', sync)
+    monkeypatch.setattr(research, 'benchmark_registered', benchmark)
+    monkeypatch.setattr(sys, 'argv', ['research', '--registration', str(registration), '--output', str(output)])
+    with pytest.raises(SystemExit, match='1'):
+        research.main()
+    assert 'Evaluation did not start' in capsys.readouterr().err
+    assert json.loads(marker.read_text())['state'] == 'started'
+    assert not output.exists()

@@ -69,8 +69,12 @@ revisions, champion rules, opponent design, and dependency environment before
 generating deals. If the record includes a scenario manifest, the benchmark
 also checks it before scoring. The seed stays out of process arguments.
 Before generating deals, the registered command also checks that the report
-directory supports hard links and synchronization. Keep the completed report
-with the evaluator.
+directory supports hard links and synchronization. After the checks pass, it
+syncs an exclusive private run marker beside the registration, for example
+`registration.json.run.json`. The marker records the intended report path and
+stays in place after success or interruption. A new invocation using that
+registration stops at the marker even if a different output path is supplied.
+Keep the registration and marker together in the evaluator's durable storage.
 
 If the completed report was linked but its durability could not be confirmed,
 keep the original report at its existing path. Verify its registered settings
@@ -83,9 +87,12 @@ python -m evaluation.research --registration registration.json --output final-re
 Recovery uses the existing file and generates no new deals. A successful
 recovery confirms that all version 1 report fields are present, the registered
 design matches, and file and directory sync completed. Use independent review
-to establish provenance. If
-the report is missing, incomplete, or mismatched, preserve any available
-evidence and consult the evaluator's durable copies before proceeding.
+to establish provenance. If the report is missing, incomplete, or mismatched,
+preserve the run marker and consult the evaluator's durable copies. Reconcile
+the interrupted run with independent review. When review confirms that the
+process stopped before generating any held-out tables, archive the marker and
+the evidence before retrying. Otherwise, record the sample as used and retain
+the champion until a separately registered evaluation.
 
 Submit the report and registration to the [advisory promotion gate](../agent-system/dealer-research.md#advisory-promotion)
 with independent QA evidence. Inconclusive or negative results retain the
