@@ -175,3 +175,99 @@ def test_registration_cli_requires_an_existing_output_directory(tmp_path, monkey
     monkeypatch.setattr(sys, 'argv', ['research', '--registration', str(registration), '--output', str(output)])
     with pytest.raises(SystemExit, match='2'):
         research.main()
+
+
+@pytest.fixture
+def synthetic_heldout_report(frozen_trial):
+    paired = {'mean': 0.0, 'low': -.1, 'high': .1, 'n': frozen_trial['deals'], 'confidence': .95}
+    policy = {'mean_rows_won': 5.0, 'lower_tail_rows_won': 3.0, 'p95_latency_seconds': .1,
+              'illegal_arrangements': 0}
+    return {**frozen_trial, 'purpose': 'heldout', 'manifest_sha256': 'd' * 64, 'elapsed_seconds': 1.0,
+            'paired': paired, 'by_population': {name: paired for name in frozen_trial['populations']},
+            'policies': {'champion': policy, 'challenger': policy}}
+
+
+@pytest.mark.parametrize('after_link', [False, True], ids=['file-sync', 'directory-sync'])
+def test_registered_report_sync_failure_is_distinguished_and_recoverable(
+        frozen_trial, synthetic_heldout_report, tmp_path, monkeypatch, capsys, after_link):
+    import json
+    import os
+    import stat
+    import sys
+
+    registration = tmp_path / 'registration.json'
+    registration.write_text(json.dumps(frozen_trial), encoding='utf-8')
+    output = tmp_path / 'report.json'
+    argv = ['research', '--registration', str(registration), '--output', str(output)]
+    monkeypatch.setattr(sys, 'argv', argv)
+    monkeypatch.setattr(research, 'benchmark_registered', lambda frozen: synthetic_heldout_report)
+    real_fsync = os.fsync
+
+    def sync(descriptor):
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode) == after_link:
+            raise OSError('Synthetic sync failure')
+        real_fsync(descriptor)
+
+    with monkeypatch.context() as context:
+        context.setattr(os, 'fsync', sync)
+        with pytest.raises(SystemExit, match='1'):
+            research.main()
+
+    error = capsys.readouterr().err
+    assert ('durability was not confirmed' in error) == after_link
+    assert output.exists() == after_link
+    if after_link:
+        original = output.read_bytes()
+        inode = output.stat().st_ino
+
+        def unexpected(*args, **kwargs):
+            pytest.fail('Report recovery must not score the held-out sample again')
+
+        monkeypatch.setattr(research, 'benchmark_registered', unexpected)
+        with pytest.raises(SystemExit, match='2'):
+            research.main()
+        assert 'already exists' in capsys.readouterr().err
+        monkeypatch.setattr(sys, 'argv', [*argv, '--recover-report'])
+        research.main()
+
+        assert 'Verified and synced the existing report' in capsys.readouterr().out
+        assert json.loads(original) == synthetic_heldout_report
+        assert output.read_bytes() == original
+        assert output.stat().st_ino == inode
+
+
+def test_report_recovery_rejects_nonmatching_or_missing_evidence(frozen_trial, synthetic_heldout_report, tmp_path):
+    import json
+
+    output = tmp_path / 'report.json'
+    with pytest.raises(FileNotFoundError):
+        research.recover_registered_report(output, frozen_trial)
+    assert not output.exists()
+
+    original = json.dumps({**synthetic_heldout_report, 'seed': frozen_trial['seed'] + 1})
+    output.write_text(original, encoding='utf-8')
+    output.chmod(0o600)
+    with pytest.raises(ValueError, match='does not match registered'):
+        research.recover_registered_report(output, frozen_trial)
+    assert output.read_text(encoding='utf-8') == original
+
+
+
+@pytest.mark.parametrize('field,value', [
+    ('elapsed_seconds', None),
+    ('elapsed_seconds', 10**400),
+    ('policies', {'champion': None, 'challenger': {}}),
+    ('policies', {name: {'mean_rows_won': 'missing', 'lower_tail_rows_won': None,
+                        'p95_latency_seconds': None, 'illegal_arrangements': None}
+                  for name in ('champion', 'challenger')}),
+], ids=['missing-elapsed', 'overflowing-elapsed', 'null-policy', 'invalid-metrics'])
+def test_report_recovery_rejects_incomplete_metrics(frozen_trial, synthetic_heldout_report, tmp_path, field, value):
+    import json
+
+    output = tmp_path / 'report.json'
+    original = json.dumps({**synthetic_heldout_report, field: value})
+    output.write_text(original, encoding='utf-8')
+    output.chmod(0o600)
+    with pytest.raises(ValueError, match='Incomplete registered report|Invalid policy metrics'):
+        research.recover_registered_report(output, frozen_trial)
+    assert output.read_text(encoding='utf-8') == original

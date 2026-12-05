@@ -70,6 +70,20 @@ generating deals. If the record includes a scenario manifest, the benchmark
 also checks it before scoring. The seed stays out of process arguments.
 Keep the completed report with the evaluator.
 
+If the completed report was linked but its durability could not be confirmed,
+keep the original report at its existing path. Verify its registered settings
+and sync it in place with:
+
+```sh
+python -m evaluation.research --registration registration.json --output final-report.json --recover-report
+```
+
+Recovery uses the existing file and generates no new deals. A successful
+recovery confirms that the report matches the registration and that file and
+directory sync completed. Use independent review to establish provenance. If
+the report is missing, incomplete, or mismatched, preserve any available
+evidence and consult the evaluator's durable copies before proceeding.
+
 Submit the report and registration to the [advisory promotion gate](../agent-system/dealer-research.md#advisory-promotion)
 with independent QA evidence. Inconclusive or negative results retain the
 champion. Treat the reported confidence interval as one comparison across

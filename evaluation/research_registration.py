@@ -1,6 +1,7 @@
 """Prepare a held-out registration from pinned revisions without running an evaluation."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -68,24 +69,47 @@ def read_seed(path):
     return int(seed)
 
 
-def verify_existing(directory, name, expected):
+class RecordDurabilityError(OSError):
+    """A complete record was linked before a publication error."""
+
+
+@contextmanager
+def open_private_record(directory, name):
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:
         mode = os.fstat(descriptor).st_mode
         if not stat.S_ISREG(mode) or mode & 0o077:
-            raise ValueError('Existing destination is not a private registration file')
+            raise ValueError('Existing destination is not a private regular file')
         with os.fdopen(descriptor, 'rb', closefd=False) as stream:
-            if stream.read(len(expected) + 1) != expected:
-                raise ValueError('Existing registration does not match the request')
-        os.fsync(descriptor)
+            yield stream
     finally:
         os.close(descriptor)
+
+
+def verify_existing(directory, name, expected):
+    with open_private_record(directory, name) as stream:
+        if stream.read(len(expected) + 1) != expected:
+            raise ValueError('Existing registration does not match the request')
+        os.fsync(stream.fileno())
+
+
+def recover_record(output, validate):
+    """Verify and sync a private record in place."""
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with open_private_record(directory, output.name) as stream:
+            validate(json.load(stream))
+            os.fsync(stream.fileno())
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def write_record(output, record, *, verify_retry=False):
     """Publish a complete private record without replacing an existing file."""
     # Stage beside the destination so linking is atomic and refuses replacement.
     directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    created = False
     try:
         with TemporaryDirectory(prefix='.dealer-registration-', dir=output.parent) as temporary:
             pending = Path(temporary) / 'registration.json'
@@ -105,6 +129,10 @@ def write_record(output, record, *, verify_retry=False):
         # The file sync makes its bytes durable. The directory sync persists its name.
         os.fsync(directory)
         return created
+    except OSError as error:
+        if created:
+            raise RecordDurabilityError(f'Record linked, but durability was not confirmed: {error}') from error
+        raise
     finally:
         os.close(directory)
 

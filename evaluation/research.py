@@ -19,7 +19,7 @@ import numpy as np
 from agents.opponent_simulator import DEFAULT_MIXTURE, arrange, scenarios
 from automation.process_paths import git_executable
 from automation.research_promotion import (
-    REGISTRATION_FIELDS, validate_promotion_limits, validate_research_week,
+    REGISTRATION_FIELDS, check_registration, number, paired_interval, validate_promotion_limits, validate_research_week,
 )
 from evaluation.metrics import interval
 from game.deck import deal
@@ -271,9 +271,32 @@ def benchmark_registered(registration, *, max_seconds=180, root=ROOT):
     )
 
 
+def recover_registered_report(path, registration):
+    from evaluation.research_registration import recover_record
+
+    def validate(report):
+        check_registration(report, registration)
+        populations, policies = report['by_population'], report['policies']
+        if (not isinstance(populations, dict) or set(populations) != set(registration['populations'])
+                or not isinstance(policies, dict) or set(policies) != {'champion', 'challenger'}
+                or not number(report.get('elapsed_seconds'), 0, sys.float_info.max)):
+            raise ValueError('Incomplete registered report')
+        for policy in policies.values():
+            if (not isinstance(policy, dict) or not number(policy.get('mean_rows_won'), 0, 9)
+                    or not number(policy.get('lower_tail_rows_won'), 0, 9)
+                    or not number(policy.get('p95_latency_seconds'), 0, sys.float_info.max)
+                    or type(policy.get('illegal_arrangements')) is not int or policy['illegal_arrangements'] != 0):
+                raise ValueError('Invalid policy metrics')
+        for group in (report['paired'], *populations.values()):
+            paired_interval(group, report['deals'])
+
+    recover_record(path, validate)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS, allow_abbrev=False)
     parser.add_argument('--registration', type=Path, help='read all held-out settings from a private registration')
+    parser.add_argument('--recover-report', action='store_true', help='verify and sync an existing registered report')
     parser.add_argument('--champion')
     parser.add_argument('--challenger')
     parser.add_argument('--output', required=True, type=Path)
@@ -286,7 +309,12 @@ def main():
     options = vars(parser.parse_args())
     path = options.pop('output')
     registration_path = options.pop('registration', None)
-    if path.exists() or path.is_symlink():
+    recover = options.pop('recover_report', False)
+    if recover and (registration_path is None or options):
+        parser.error('--recover-report requires --registration and --output only')
+    if not recover and (path.exists() or path.is_symlink()):
+        if registration_path is not None:
+            parser.error('The report path already exists. Use --recover-report to verify and sync it.')
         parser.error('Choose a new report path')
     if not path.parent.is_dir():
         parser.error('The report directory must exist before evaluation')
@@ -296,17 +324,27 @@ def main():
         parser.error('Supply --registration or both --champion and --challenger')
     try:
         if registration_path is not None:
-            from evaluation.research_registration import write_record
+            from evaluation.research_registration import RecordDurabilityError, write_record
 
             registration = json.loads(registration_path.read_text(encoding='utf-8'))
+            if recover:
+                recover_registered_report(path, registration)
+                print('Verified and synced the existing report against the registration.')
+                return
             report = benchmark_registered(registration, **options)
-            write_record(path, report)
+            try:
+                write_record(path, report)
+            except RecordDurabilityError:
+                parser.exit(1, 'A complete report was linked, but durability was not confirmed. '
+                            'Keep the file and use --recover-report with the same paths.\n')
         else:
             report = benchmark(**options)
             with path.open('x', encoding='utf-8') as stream:
                 json.dump(report, stream, indent=2, allow_nan=False)
                 stream.write('\n')
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+        if recover:
+            parser.exit(1, 'Report recovery blocked. Keep the original evidence and check the report and registration.\n')
         parser.exit(1, 'Research benchmark blocked. Check the registration, environment, revisions, and execution budget.\n')
 
 
