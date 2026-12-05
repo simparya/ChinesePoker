@@ -271,6 +271,35 @@ def benchmark_registered(registration, *, max_seconds=180, root=ROOT):
     )
 
 
+def validate_report_policy(policy, deals):
+    """Check the policy metrics produced by version 1 without applying promotion thresholds."""
+    ranges = {
+        'mean_rows_won': (0, 9),
+        'lower_tail_rows_won': (0, 9),
+        'probability_at_least_five': (0, 1),
+        'overall_tie_probability': (0, 1),
+        'p95_latency_seconds': (0, sys.float_info.max),
+        'mean_candidates': (0, sys.float_info.max),
+    }
+    if not isinstance(policy, dict) or any(not number(policy.get(key), *bounds) for key, bounds in ranges.items()):
+        raise ValueError('Invalid policy metrics')
+    counts = {'minimum_rows_won': 9, 'duplicate_heavy_deals': deals,
+              'peak_rss_bytes': sys.maxsize, 'illegal_arrangements': 0}
+    if any(type(policy.get(key)) is not int or not 0 <= policy[key] <= limit for key, limit in counts.items()):
+        raise ValueError('Invalid policy metrics')
+    rows = policy.get('per_row_mean_wins')
+    if not isinstance(rows, list) or len(rows) != 3 or any(not number(value, 0, 3) for value in rows):
+        raise ValueError('Invalid policy metrics')
+    if 'duplicate_heavy_mean_rows_won' not in policy:
+        raise ValueError('Invalid policy metrics')
+    duplicate_mean = policy['duplicate_heavy_mean_rows_won']
+    if policy['duplicate_heavy_deals'] == 0:
+        if duplicate_mean is not None:
+            raise ValueError('Invalid policy metrics')
+    elif not number(duplicate_mean, 0, 9):
+        raise ValueError('Invalid policy metrics')
+
+
 def recover_registered_report(path, registration):
     from evaluation.research_registration import recover_record
 
@@ -282,11 +311,7 @@ def recover_registered_report(path, registration):
                 or not number(report.get('elapsed_seconds'), 0, sys.float_info.max)):
             raise ValueError('Incomplete registered report')
         for policy in policies.values():
-            if (not isinstance(policy, dict) or not number(policy.get('mean_rows_won'), 0, 9)
-                    or not number(policy.get('lower_tail_rows_won'), 0, 9)
-                    or not number(policy.get('p95_latency_seconds'), 0, sys.float_info.max)
-                    or type(policy.get('illegal_arrangements')) is not int or policy['illegal_arrangements'] != 0):
-                raise ValueError('Invalid policy metrics')
+            validate_report_policy(policy, report['deals'])
         for group in (report['paired'], *populations.values()):
             paired_interval(group, report['deals'])
 
@@ -324,13 +349,17 @@ def main():
         parser.error('Supply --registration or both --champion and --challenger')
     try:
         if registration_path is not None:
-            from evaluation.research_registration import RecordDurabilityError, write_record
+            from evaluation.research_registration import RecordDurabilityError, check_report_destination, write_record
 
             registration = json.loads(registration_path.read_text(encoding='utf-8'))
             if recover:
                 recover_registered_report(path, registration)
                 print('Verified and synced the existing report against the registration.')
                 return
+            try:
+                check_report_destination(path)
+            except OSError:
+                parser.exit(1, 'Report destination failed the hard-link or sync check. Evaluation did not start.\n')
             report = benchmark_registered(registration, **options)
             try:
                 write_record(path, report)

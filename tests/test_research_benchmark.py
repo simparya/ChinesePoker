@@ -180,8 +180,12 @@ def test_registration_cli_requires_an_existing_output_directory(tmp_path, monkey
 @pytest.fixture
 def synthetic_heldout_report(frozen_trial):
     paired = {'mean': 0.0, 'low': -.1, 'high': .1, 'n': frozen_trial['deals'], 'confidence': .95}
-    policy = {'mean_rows_won': 5.0, 'lower_tail_rows_won': 3.0, 'p95_latency_seconds': .1,
-              'illegal_arrangements': 0}
+    policy = {
+        'mean_rows_won': 5.0, 'probability_at_least_five': .6, 'overall_tie_probability': 0.0,
+        'per_row_mean_wins': [2.0, 1.5, 1.5], 'minimum_rows_won': 2,
+        'lower_tail_rows_won': 3.0, 'duplicate_heavy_deals': 0, 'duplicate_heavy_mean_rows_won': None,
+        'p95_latency_seconds': .1, 'peak_rss_bytes': 65536, 'mean_candidates': 96.0, 'illegal_arrangements': 0,
+    }
     return {**frozen_trial, 'purpose': 'heldout', 'manifest_sha256': 'd' * 64, 'elapsed_seconds': 1.0,
             'paired': paired, 'by_population': {name: paired for name in frozen_trial['populations']},
             'policies': {'champion': policy, 'challenger': policy}}
@@ -200,11 +204,18 @@ def test_registered_report_sync_failure_is_distinguished_and_recoverable(
     output = tmp_path / 'report.json'
     argv = ['research', '--registration', str(registration), '--output', str(output)]
     monkeypatch.setattr(sys, 'argv', argv)
-    monkeypatch.setattr(research, 'benchmark_registered', lambda frozen: synthetic_heldout_report)
+    started = False
     real_fsync = os.fsync
 
+    def benchmark(frozen):
+        nonlocal started
+        started = True
+        return synthetic_heldout_report
+
+    monkeypatch.setattr(research, 'benchmark_registered', benchmark)
+
     def sync(descriptor):
-        if stat.S_ISDIR(os.fstat(descriptor).st_mode) == after_link:
+        if started and stat.S_ISDIR(os.fstat(descriptor).st_mode) == after_link:
             raise OSError('Synthetic sync failure')
         real_fsync(descriptor)
 
@@ -269,5 +280,49 @@ def test_report_recovery_rejects_incomplete_metrics(frozen_trial, synthetic_held
     output.write_text(original, encoding='utf-8')
     output.chmod(0o600)
     with pytest.raises(ValueError, match='Incomplete registered report|Invalid policy metrics'):
+        research.recover_registered_report(output, frozen_trial)
+    assert output.read_text(encoding='utf-8') == original
+
+
+
+def test_registered_cli_checks_hardlinks_before_scoring(tmp_path, monkeypatch, capsys):
+    import errno
+    import os
+    import sys
+
+    registration = tmp_path / 'registration.json'
+    registration.write_text('{}', encoding='utf-8')
+    output = tmp_path / 'report.json'
+
+    def unsupported(*args, **kwargs):
+        raise OSError(errno.EOPNOTSUPP, 'Test destination rejects hard links')
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Scoring must not start with an unsupported report destination')
+
+    monkeypatch.setattr(os, 'link', unsupported)
+    monkeypatch.setattr(research, 'benchmark_registered', unexpected)
+    monkeypatch.setattr(sys, 'argv', ['research', '--registration', str(registration), '--output', str(output)])
+    with pytest.raises(SystemExit, match='1'):
+        research.main()
+    assert 'Evaluation did not start' in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == [registration]
+
+
+@pytest.mark.parametrize('missing', [
+    'per_row_mean_wins', 'peak_rss_bytes', 'probability_at_least_five', 'overall_tie_probability',
+    'minimum_rows_won', 'duplicate_heavy_deals', 'duplicate_heavy_mean_rows_won', 'mean_candidates',
+])
+def test_report_recovery_requires_version_one_metrics(frozen_trial, synthetic_heldout_report, tmp_path, missing):
+    import json
+
+    report = synthetic_heldout_report
+    report['policies']['challenger'] = {key: value for key, value in report['policies']['champion'].items()
+                                         if key != missing}
+    output = tmp_path / 'report.json'
+    original = json.dumps(report)
+    output.write_text(original, encoding='utf-8')
+    output.chmod(0o600)
+    with pytest.raises(ValueError, match='Invalid policy metrics'):
         research.recover_registered_report(output, frozen_trial)
     assert output.read_text(encoding='utf-8') == original

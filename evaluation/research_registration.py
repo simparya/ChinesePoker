@@ -105,6 +105,23 @@ def recover_record(output, validate):
         os.close(directory)
 
 
+def check_report_destination(output):
+    """Probe the publication operations in the report's parent directory."""
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with TemporaryDirectory(prefix='.dealer-report-probe-', dir=output.parent) as temporary:
+            staging = Path(temporary)
+            pending = staging / 'probe'
+            with pending.open('xb') as stream:
+                os.fsync(stream.fileno())
+            probe_name = staging.name + '.link'
+            os.link(pending, probe_name, dst_dir_fd=directory)
+            os.unlink(probe_name, dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def write_record(output, record, *, verify_retry=False):
     """Publish a complete private record without replacing an existing file."""
     # Stage beside the destination so linking is atomic and refuses replacement.

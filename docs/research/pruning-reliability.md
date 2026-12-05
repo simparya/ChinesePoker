@@ -68,7 +68,9 @@ The benchmark reads the frozen design from that record and checks the
 revisions, champion rules, opponent design, and dependency environment before
 generating deals. If the record includes a scenario manifest, the benchmark
 also checks it before scoring. The seed stays out of process arguments.
-Keep the completed report with the evaluator.
+Before generating deals, the registered command also checks that the report
+directory supports hard links and synchronization. Keep the completed report
+with the evaluator.
 
 If the completed report was linked but its durability could not be confirmed,
 keep the original report at its existing path. Verify its registered settings
@@ -79,8 +81,9 @@ python -m evaluation.research --registration registration.json --output final-re
 ```
 
 Recovery uses the existing file and generates no new deals. A successful
-recovery confirms that the report matches the registration and that file and
-directory sync completed. Use independent review to establish provenance. If
+recovery confirms that all version 1 report fields are present, the registered
+design matches, and file and directory sync completed. Use independent review
+to establish provenance. If
 the report is missing, incomplete, or mismatched, preserve any available
 evidence and consult the evaluator's durable copies before proceeding.
 
