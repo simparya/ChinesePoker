@@ -57,13 +57,18 @@ to see the available overrides.
 
 ## Run and review the registered design
 
-Use the same referee revision and dependency environment. Repeat the registered
-arguments from the evaluator's private environment. The benchmark receives the
-seed as an argument at scoring time. Keep the final output with the evaluator.
+Use the same referee revision and dependency environment. Give the benchmark
+the private registration file and a fresh output path.
 
 ```sh
-python -m evaluation.research --purpose heldout --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" --challenger-method experimental --seed "$(cat "$HELDOUT_SEED_FILE")" --deals 40 --budget 16 --output final-report.json
+python -m evaluation.research --registration registration.json --output final-report.json
 ```
+
+The benchmark reads the frozen design from that record and checks the
+revisions, champion rules, opponent design, and dependency environment before
+generating deals. If the record includes a scenario manifest, the benchmark
+also checks it before scoring. The seed stays out of process arguments.
+Keep the completed report with the evaluator.
 
 Submit the report and registration to the [advisory promotion gate](../agent-system/dealer-research.md#advisory-promotion)
 with independent QA evidence. Inconclusive or negative results retain the

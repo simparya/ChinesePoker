@@ -18,6 +18,9 @@ import numpy as np
 
 from agents.opponent_simulator import DEFAULT_MIXTURE, arrange, scenarios
 from automation.process_paths import git_executable
+from automation.research_promotion import (
+    REGISTRATION_FIELDS, validate_promotion_limits, validate_research_week,
+)
 from evaluation.metrics import interval
 from game.deck import deal
 from game.hand_ranking import load_rules
@@ -32,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_DEALS, MAX_BUDGET, MAX_SECONDS = 64, 24, 900
 DEVELOPMENT_SEEDS = frozenset({9182, 82001})
 OPPONENT_MC_BUDGET = 4
+REGISTERED_REFEREE_FILES = (
+    'evaluation/research_registration.py',
+    'automation/research_promotion.py',
+    'automation/process_paths.py',
+)
 
 # Only dealer hands and hypothetical ranks are supplied to a policy subprocess.
 # The realized table stays in the referee. Fresh interpreters prevent import and
@@ -196,8 +204,10 @@ def experiment_environment():
 
 
 def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='smoke',
-              challenger_method='full', max_seconds=180, root=ROOT):
+              challenger_method='full', max_seconds=180, root=ROOT, registration=None):
     validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds)
+    if registration is not None and purpose != 'heldout':
+        raise ValueError('A registration requires a held-out evaluation')
 
     started = time.monotonic()
 
@@ -207,52 +217,97 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
             raise TimeoutError('Research runtime budget exhausted')
         return seconds
 
-    identities = pinned_revisions(root, champion, challenger)
+    extra_files = REGISTERED_REFEREE_FILES if registration is not None else ()
+    identities = pinned_revisions(root, champion, challenger, extra_referee_files=extra_files)
     with tempfile.TemporaryDirectory(prefix='dealer-benchmark-') as temporary:
-        snapshots = {name: Path(temporary) / name for name in ('champion', 'challenger')}
+        snapshot_root = Path(temporary).resolve()
+        snapshots = {name: snapshot_root / name for name in ('champion', 'challenger')}
         for name, commit in (('champion', champion), ('challenger', challenger)):
             export_revision(root, commit, snapshots[name])
         rules = load_rules(snapshots['champion'] / 'config/rules.yaml')
-        observations, tables = cases(rules, deals, budget, seed, remaining)
         design = experiment_design(rules, deals, budget, seed)
+        report = {
+            'version': 1, 'purpose': purpose, **identities, **design,
+            'methods': {'champion': 'full', 'challenger': challenger_method},
+            'environment': experiment_environment(),
+        }
+        if registration is not None and any(report[field] != registration[field] for field in REGISTRATION_FIELDS):
+            raise ValueError('The registered design does not match this referee, policy pair, or environment')
+        observations, tables = cases(rules, deals, budget, seed, remaining)
         encoded = json.dumps([design, observations, tables], sort_keys=True, separators=(',', ':'))
         manifest = hashlib.sha256(encoded.encode()).hexdigest()
+        if registration is not None and registration.get('manifest_sha256', manifest) != manifest:
+            raise ValueError('Generated tables do not match the registered manifest')
         shared = {'rules': rules.metadata(), 'mixture': DEFAULT_MIXTURE, 'observations': observations}
         runs = {name: _evaluate(snapshot, dict(shared, method='full' if name == 'champion' else challenger_method), remaining)
                 for name, snapshot in snapshots.items()}
         metrics, paired, by_population = summarize(tables, runs, rules)
     remaining()
     return {
-        'version': 1, 'purpose': purpose, **identities, **design, 'manifest_sha256': manifest,
-        'methods': {'champion': 'full', 'challenger': challenger_method},
-        'environment': experiment_environment(),
+        **report, 'manifest_sha256': manifest,
         'policies': metrics, 'paired': paired, 'by_population': by_population,
         'elapsed_seconds': time.monotonic() - started,
     }
 
 
+def benchmark_registered(registration, *, max_seconds=180, root=ROOT):
+    """Check a frozen design and score its exact held-out settings."""
+    if (not isinstance(registration, dict) or type(registration.get('version')) is not int
+            or registration['version'] != 1):
+        raise ValueError('A version 1 registration is required')
+    validate_research_week(registration['research_week'])
+    validate_promotion_limits(registration['deals'], registration['promotion'])
+    if any(type(registration[field]) is not int for field in ('seed', 'budget')):
+        raise ValueError('The registered seed and budget must be integers')
+    if registration['champion_sha'] == registration['challenger_sha']:
+        raise ValueError('Champion and challenger must be different revisions')
+    if 'manifest_sha256' in registration and not re.fullmatch('[a-f0-9]{64}', registration['manifest_sha256']):
+        raise ValueError('Invalid registered manifest')
+    return benchmark(
+        registration['champion_sha'], registration['challenger_sha'],
+        deals=registration['deals'], budget=registration['budget'], seed=registration['seed'],
+        purpose='heldout', challenger_method=registration['methods']['challenger'],
+        max_seconds=max_seconds, root=root, registration=registration,
+    )
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--champion', required=True)
-    parser.add_argument('--challenger', required=True)
+    parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS, allow_abbrev=False)
+    parser.add_argument('--registration', type=Path, help='read all held-out settings from a private registration')
+    parser.add_argument('--champion')
+    parser.add_argument('--challenger')
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--deals', type=int, default=3)
-    parser.add_argument('--budget', type=int, default=4)
-    parser.add_argument('--seed', type=int, default=82001)
-    parser.add_argument('--max-seconds', type=int, default=180)
-    parser.add_argument('--purpose', choices=('smoke', 'heldout'), default='smoke')
-    parser.add_argument('--challenger-method', choices=('full', 'pruned', 'experimental'), default='full')
+    parser.add_argument('--deals', type=int)
+    parser.add_argument('--budget', type=int)
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--max-seconds', type=int)
+    parser.add_argument('--purpose', choices=('smoke', 'heldout'))
+    parser.add_argument('--challenger-method', choices=('full', 'pruned', 'experimental'))
     options = vars(parser.parse_args())
     path = options.pop('output')
-    if path.exists():
+    registration_path = options.pop('registration', None)
+    if path.exists() or path.is_symlink():
         parser.error('Choose a new report path')
+    if not path.parent.is_dir():
+        parser.error('The report directory must exist before evaluation')
+    if registration_path is not None and options.keys() - {'max_seconds'}:
+        parser.error('--registration supplies the revisions, seed, purpose, method, deals, and budget')
+    if registration_path is None and not {'champion', 'challenger'} <= options.keys():
+        parser.error('Supply --registration or both --champion and --challenger')
     try:
-        report = benchmark(**options)
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        parser.exit(1, 'Research benchmark blocked. Check Git revisions, legal layouts, and execution budgets.\n')
-    with path.open('x', encoding='utf-8') as stream:
-        json.dump(report, stream, indent=2, allow_nan=False)
-        stream.write('\n')
+        if registration_path is not None:
+            from evaluation.research_registration import write_record
+
+            registration = json.loads(registration_path.read_text(encoding='utf-8'))
+            report = benchmark_registered(registration, **options)
+            write_record(path, report)
+        else:
+            report = benchmark(**options)
+            with path.open('x', encoding='utf-8') as stream:
+                json.dump(report, stream, indent=2, allow_nan=False)
+                stream.write('\n')
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+        parser.exit(1, 'Research benchmark blocked. Check the registration, environment, revisions, and execution budget.\n')
 
 
 if __name__ == '__main__':

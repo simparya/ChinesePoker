@@ -21,7 +21,7 @@ SEED = 280491
 def archives(monkeypatch):
     def pins(root, champion, challenger, *, extra_referee_files):
         assert (champion, challenger) == (CHAMPION, CHALLENGER)
-        assert extra_referee_files == ('evaluation/research_registration.py',)
+        assert extra_referee_files == research.REGISTERED_REFEREE_FILES
         return PINNED
 
     def archive(root, sha, target):

@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from automation.research_promotion import validate_promotion_limits, validate_research_week
 from evaluation.research import (
     MAX_SECONDS,
+    REGISTERED_REFEREE_FILES,
     ROOT,
     experiment_design,
     experiment_environment,
@@ -43,7 +44,7 @@ def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
     limits = {**DEFAULT_LIMITS, **(promotion or {}), 'min_deals': deals}
     validate_promotion_limits(deals, limits)
     revisions = pinned_revisions(root, champion, challenger,
-                                 extra_referee_files=('evaluation/research_registration.py',))
+                                 extra_referee_files=REGISTERED_REFEREE_FILES)
     with TemporaryDirectory(prefix='dealer-registration-') as temporary:
         snapshot_root = Path(temporary).resolve()
         champion_path = snapshot_root / 'champion'
@@ -81,15 +82,15 @@ def verify_existing(directory, name, expected):
         os.close(descriptor)
 
 
-def write_registration(output, registration):
-    """Publish a new registration or verify a matching retry."""
+def write_record(output, record, *, verify_retry=False):
+    """Publish a complete private record without replacing an existing file."""
     # Stage beside the destination so linking is atomic and refuses replacement.
     directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         with TemporaryDirectory(prefix='.dealer-registration-', dir=output.parent) as temporary:
             pending = Path(temporary) / 'registration.json'
             with open(pending, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
-                json.dump(registration, stream, indent=2, allow_nan=False)
+                json.dump(record, stream, indent=2, allow_nan=False)
                 stream.write('\n')
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -97,6 +98,8 @@ def write_registration(output, registration):
                 os.link(pending, output.name, dst_dir_fd=directory)
                 created = True
             except FileExistsError:
+                if not verify_retry:
+                    raise
                 verify_existing(directory, output.name, pending.read_bytes())
                 created = False
         # The file sync makes its bytes durable. The directory sync persists its name.
@@ -104,6 +107,10 @@ def write_registration(output, registration):
         return created
     finally:
         os.close(directory)
+
+
+def write_registration(output, registration):
+    return write_record(output, registration, verify_retry=True)
 
 
 def main():
