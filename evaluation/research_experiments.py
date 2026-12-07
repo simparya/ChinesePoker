@@ -1,4 +1,4 @@
-"""Development diagnostics for full search and the experimental shortlist."""
+"""Development diagnostics for full search, Monte Carlo stability and the shortlist."""
 
 import argparse
 import json
@@ -9,11 +9,11 @@ from time import monotonic
 import numpy as np
 
 from agents.monte_carlo_optimizer import optimize
-from agents.opponent_simulator import DEFAULT_MIXTURE
+from agents.opponent_simulator import DEFAULT_MIXTURE, scenarios
 from agents.research_candidate import DEFAULT_SHORTLIST_SIZE, decide
 from agents.tradeoff_evaluator import RECIPES
 from evaluation.metrics import interval
-from evaluation.research import MAX_BUDGET, MAX_DEALS, MAX_SECONDS, cases
+from evaluation.research import MAX_BUDGET, MAX_DEALS, MAX_SECONDS, cases, experiment_design, validate_experiment
 from game.hand_ranking import load_rules
 from game.layout import enumerate_layouts
 from game.scoring import score_table
@@ -61,14 +61,14 @@ def summarize_cost(measurements):
     }
 
 
-def paired_outcome(deal, duplicate_copies, unguarded, guarded):
+def paired_outcome(deal, duplicate_copies, reference, candidate):
     deltas = {}
-    for population, wins in unguarded['realized_rows_won'].items():
-        before = unguarded['realized_wins_by_row'][population]
-        after = guarded['realized_wins_by_row'][population]
-        differences = [candidate - reference for reference, candidate in zip(before, after, strict=True)]
+    for population, wins in reference['realized_rows_won'].items():
+        before = reference['realized_wins_by_row'][population]
+        after = candidate['realized_wins_by_row'][population]
+        differences = [new - old for old, new in zip(before, after, strict=True)]
         deltas[population] = {
-            'total': guarded['realized_rows_won'][population] - wins,
+            'total': candidate['realized_rows_won'][population] - wins,
             **dict(zip(ROW_NAMES, differences, strict=True)),
         }
     return {'deal': deal, 'duplicate_face_copies': duplicate_copies, 'by_population': deltas}
@@ -202,6 +202,67 @@ def compare_shortlist(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=No
     return report
 
 
+def compare_sample_stability(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=None):
+    """Compare two full-search decisions made from independent, equal-budget samples."""
+    validate_experiment(deals, budget, seed, 'smoke', 'full', max_seconds)
+    started = monotonic()
+
+    def check_time():
+        if monotonic() - started >= max_seconds:
+            raise TimeoutError('Sample stability diagnostic exceeded the runtime budget')
+
+    rules = rules or load_rules()
+    observations, tables = cases(rules, deals, budget, seed, check_time)
+    records, outcomes = [], []
+    for index, ((hand, ranks, policy_seed), (hands, populations)) in enumerate(
+            zip(observations, tables, strict=True)):
+        check_time()
+        layouts = enumerate_layouts(hand, rules)
+        # cases() uses child streams 0 through 2 of each deal.
+        resample_seed = np.random.SeedSequence(seed, spawn_key=(index, 3))
+        samples = (
+            np.asarray(ranks, dtype=np.int64),
+            scenarios(hand, rules, DEFAULT_MIXTURE, np.random.default_rng(resample_seed), budget),
+        )
+        decisions = []
+        for sample in samples:
+            check_time()
+            decisions.append(optimize(layouts, DEFAULT_MIXTURE, np.random.default_rng(policy_seed), sampled=sample))
+        first, second = decisions
+        before, after = layouts.strengths[np.searchsorted(layouts.ids, [first.partition_id, second.partition_id])]
+        deltas = [
+            (np.count_nonzero(after >= sample, axis=(0, 1)) -
+             np.count_nonzero(before >= sample, axis=(0, 1)))
+            for sample in samples
+        ]
+        a, b = [measure(choice, hands, populations, rules, include_rows=True) for choice in decisions]
+        outcomes.append(paired_outcome(index + 1, len(hand) - len({card % 52 for card in hand}), a, b))
+        records.append({
+            'deal': index + 1,
+            'same_partition': first.partition_id == second.partition_id,
+            'same_row_strengths': bool(np.array_equal(before, after)),
+            'strict_reversal': bool(deltas[0].sum() < 0 < deltas[1].sum()),
+            'sample_a_delta_by_row': dict(zip(ROW_NAMES, (deltas[0] / budget).tolist(), strict=True)),
+            'sample_b_delta_by_row': dict(zip(ROW_NAMES, (deltas[1] / budget).tolist(), strict=True)),
+            'sample_a': a,
+            'sample_b': b,
+        })
+    check_time()
+    return {
+        'purpose': 'development',
+        'diagnostic': 'full_search_sample_stability',
+        **experiment_design(rules, deals, budget, seed),
+        'comparisons': records,
+        'summary': {
+            'different_partitions': sum(not record['same_partition'] for record in records),
+            'different_row_strengths': sum(not record['same_row_strengths'] for record in records),
+            'strict_reversals': sum(record['strict_reversal'] for record in records),
+            'realized_b_minus_a': summarize_downside(outcomes),
+        },
+        'elapsed_seconds': monotonic() - started,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--deals', type=int, default=8)
@@ -212,14 +273,21 @@ def main():
                         help='compare several shortlist limits against the same full-search baseline')
     parser.add_argument('--fallback', action='store_true', help='recheck close shortlist scores with full search')
     parser.add_argument('--downside', action='store_true', help='compare both shortlist policies on realized outcomes')
+    parser.add_argument('--resampling', action='store_true',
+                        help='compare full search across independent equal-budget Monte Carlo samples')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Choose a new report path')
+    if args.resampling and (args.shortlist_sizes is not None or args.fallback or args.downside):
+        parser.error('--resampling cannot be combined with shortlist options')
     try:
-        report = compare_shortlist(deals=args.deals, budget=args.budget, seed=args.seed,
-                                   max_seconds=args.max_seconds, shortlist_sizes=args.shortlist_sizes,
-                                   fallback=args.fallback, downside=args.downside)
+        settings = dict(deals=args.deals, budget=args.budget, seed=args.seed, max_seconds=args.max_seconds)
+        if args.resampling:
+            report = compare_sample_stability(**settings)
+        else:
+            report = compare_shortlist(**settings, shortlist_sizes=args.shortlist_sizes,
+                                       fallback=args.fallback, downside=args.downside)
         with args.output.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2, allow_nan=False)
             stream.write('\n')

@@ -7,7 +7,63 @@ from agents.research_candidate import decide
 from agents.tradeoff_evaluator import RECIPES, recipe_index, shortlist as select_shortlist
 from evaluation import research_experiments
 from game.hand_ranking import Rules
-from game.layout import enumerate_layouts, valid
+from game.layout import Layouts, enumerate_layouts, valid
+
+
+def test_resampling_measures_tie_inclusive_row_tradeoffs_on_both_samples(monkeypatch):
+    rules = Rules()
+    hand = tuple(range(13))
+    layouts = Layouts(hand, np.array([0, 1]), np.array([[1, 3, 5], [2, 3, 4]]), rules)
+    sample_a = np.tile([[1, 3, 5], [1, 3, 5], [2, 3, 5]], (2, 1, 1))
+    sample_b = np.tile([[2, 3, 4], [2, 3, 4], [2, 3, 5]], (2, 1, 1))
+    tables = [(object(), object()), (object(), object())]
+    choices = []
+
+    def record_choice(pool, mixture, rng, *, sampled):
+        decision = optimize(pool, mixture, rng, sampled=sampled)
+        choices.append(decision)
+        return decision
+
+    def realized(decision, hands, opponents, configuration, *, include_rows):
+        # Both choices for the current deal must exist before inspecting its table.
+        assert (hands, opponents) == tables[(len(choices) // 2) - 1]
+        assert choices[-2].layout == layouts.layout(0) and include_rows
+        wins = [2, 1, 0] if decision.partition_id == 1 else [0, 1, 1]
+        return {'realized_rows_won': {'reference': sum(wins)},
+                'realized_wins_by_row': {'reference': wins}}
+
+    monkeypatch.setattr(research_experiments, 'cases', lambda *args: ([(hand, sample_a, 7)] * 2, tables))
+    monkeypatch.setattr(research_experiments, 'scenarios', lambda *args: sample_b)
+    monkeypatch.setattr(research_experiments, 'enumerate_layouts', lambda *args: layouts)
+    monkeypatch.setattr(research_experiments, 'optimize', record_choice)
+    monkeypatch.setattr(research_experiments, 'measure', realized)
+    report = research_experiments.compare_sample_stability(deals=2, budget=2, rules=rules)
+
+    comparison = report['comparisons'][0]
+    assert comparison['strict_reversal']
+    assert comparison['sample_a_delta_by_row'] == {'front': 1, 'middle': 0, 'back': -3}
+    assert comparison['sample_b_delta_by_row'] == {'front': 3, 'middle': 0, 'back': -1}
+    assert report['summary']['different_row_strengths'] == report['summary']['strict_reversals'] == 2
+    realized_summary = report['summary']['realized_b_minus_a']
+    assert realized_summary['overall']['n'] == 2
+    assert realized_summary['overall']['mean'] == 1
+    assert realized_summary['by_row']['back']['mean'] == -1
+
+
+def test_resampling_repeats_seeded_outcomes_and_respects_shared_population_scores():
+    options = dict(deals=2, budget=2, seed=9182)
+    first = research_experiments.compare_sample_stability(**options)
+    second = research_experiments.compare_sample_stability(**options)
+    for report in (first, second):
+        del report['elapsed_seconds']
+        for comparison in report['comparisons']:
+            assert set(comparison['sample_a']['realized_rows_won']) == set(report['populations'])
+            for name in ('sample_a', 'sample_b'):
+                measurements = comparison[name]
+                del measurements['optimizer_seconds']
+                for population, rows in measurements['realized_wins_by_row'].items():
+                    assert sum(rows) == measurements['realized_rows_won'][population]
+    assert first == second
 
 
 def test_shortlist_resolves_ties_reproducibly_and_keeps_both_physical_copies():
