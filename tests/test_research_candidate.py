@@ -10,14 +10,16 @@ from game.hand_ranking import Rules
 from game.layout import Layouts, enumerate_layouts, valid
 
 
-def test_resampling_measures_tie_inclusive_row_tradeoffs_on_both_samples(monkeypatch):
+def test_resampling_measures_row_tradeoffs_on_selection_and_independent_probe_tables(monkeypatch):
     rules = Rules()
     hand = tuple(range(13))
     layouts = Layouts(hand, np.array([0, 1]), np.array([[1, 3, 5], [2, 3, 4]]), rules)
     sample_a = np.tile([[1, 3, 5], [1, 3, 5], [2, 3, 5]], (2, 1, 1))
     sample_b = np.tile([[2, 3, 4], [2, 3, 4], [2, 3, 5]], (2, 1, 1))
+    probe = np.tile([[2, 3, 4], [2, 3, 5], [1, 3, 5]], (3, 1, 1))
     tables = [(object(), object()), (object(), object())]
     choices = []
+    draws = []
 
     def record_choice(pool, mixture, rng, *, sampled):
         decision = optimize(pool, mixture, rng, sampled=sampled)
@@ -28,17 +30,29 @@ def test_resampling_measures_tie_inclusive_row_tradeoffs_on_both_samples(monkeyp
         # Both choices for the current deal must exist before inspecting its table.
         assert (hands, opponents) == tables[(len(choices) // 2) - 1]
         assert choices[-2].layout == layouts.layout(0) and include_rows
+        assert len(draws) == len(choices)
         wins = [2, 1, 0] if decision.partition_id == 1 else [0, 1, 1]
         return {'realized_rows_won': {'reference': sum(wins)},
                 'realized_wins_by_row': {'reference': wins}}
 
+    def sample(dealer, configuration, mixture, rng, budget):
+        assert dealer == hand
+        deal_index, draw_index = divmod(len(draws), 2)
+        assert len(choices) == (deal_index + draw_index) * 2
+        expected_rng = np.random.default_rng(np.random.SeedSequence(9182, spawn_key=(deal_index, 3 + draw_index)))
+        assert rng.bit_generator.state == expected_rng.bit_generator.state
+        draws.append(budget)
+        return (sample_b, probe)[draw_index]
+
     monkeypatch.setattr(research_experiments, 'cases', lambda *args: ([(hand, sample_a, 7)] * 2, tables))
-    monkeypatch.setattr(research_experiments, 'scenarios', lambda *args: sample_b)
+    monkeypatch.setattr(research_experiments, 'scenarios', sample)
     monkeypatch.setattr(research_experiments, 'enumerate_layouts', lambda *args: layouts)
     monkeypatch.setattr(research_experiments, 'optimize', record_choice)
     monkeypatch.setattr(research_experiments, 'measure', realized)
-    report = research_experiments.compare_sample_stability(deals=2, budget=2, rules=rules)
+    report = research_experiments.compare_sample_stability(deals=2, budget=2, probe_budget=3, rules=rules)
 
+    assert draws == [2, 3, 2, 3]
+    assert report['probe_budget'] == 3
     comparison = report['comparisons'][0]
     assert comparison['strict_reversal']
     assert comparison['sample_a_delta_by_row'] == {'front': 1, 'middle': 0, 'back': -3}
@@ -48,6 +62,38 @@ def test_resampling_measures_tie_inclusive_row_tradeoffs_on_both_samples(monkeyp
     assert realized_summary['overall']['n'] == 2
     assert realized_summary['overall']['mean'] == 1
     assert realized_summary['by_row']['back']['mean'] == -1
+    assert comparison['probe'] == {
+        'delta_by_row': {'front': 2, 'middle': 0, 'back': -2},
+        'paired': {'mean': 0, 'low': 0, 'high': 0, 'n': 3},
+        'front_middle_tradeoff': {'stronger_front_middle': 'sample_b', 'net': 'tie'},
+    }
+    probe_summary = report['summary']['probe']
+    assert probe_summary['overall']['n'] == 2
+    assert probe_summary['by_row']['back']['mean'] == -2
+    assert probe_summary['front_middle_tradeoffs'] == {'gain': 0, 'tie': 2, 'loss': 0}
+
+
+@pytest.mark.parametrize('swap', [False, True], ids=['b-improves-early-rows', 'a-improves-early-rows'])
+def test_probe_identifies_front_middle_gains_and_losses_in_either_direction(swap):
+    a, b = np.array([[1, 3, 5], [2, 3, 4]])
+    gain = [[2, 3, 4], [2, 3, 4], [2, 3, 5]]
+    loss = [[1, 3, 5], [1, 3, 5], [2, 3, 5]]
+    before, after = (b, a) if swap else (a, b)
+    stronger = 'sample_a' if swap else 'sample_b'
+
+    for outcome, table in [('gain', gain), ('loss', loss)]:
+        report = research_experiments.probe_tradeoff(before, after, np.tile(table, (2, 1, 1)))
+        assert report['front_middle_tradeoff'] == {'stronger_front_middle': stronger, 'net': outcome}
+        assert report['paired']['mean'] == sum(report['delta_by_row'].values())
+    mixed = research_experiments.probe_tradeoff(before, after, np.array([gain, loss]))
+    assert mixed['paired']['low'] < 0 < mixed['paired']['high']
+    assert mixed['paired']['mean'] == 0
+
+
+@pytest.mark.parametrize('budget', [1, research_experiments.MAX_BUDGET + 1], ids=['below-minimum', 'above-maximum'])
+def test_resampling_rejects_unsupported_probe_budgets(budget):
+    with pytest.raises(ValueError, match='Probe budget'):
+        research_experiments.compare_sample_stability(probe_budget=budget)
 
 
 def test_resampling_repeats_seeded_outcomes_and_respects_shared_population_scores():

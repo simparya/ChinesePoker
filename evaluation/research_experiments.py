@@ -202,9 +202,41 @@ def compare_shortlist(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=No
     return report
 
 
-def compare_sample_stability(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=None):
+def probe_tradeoff(before, after, sample):
+    """Score two fixed layouts on shared probe tables, in B-minus-A row wins."""
+    table_deltas = (after >= sample).sum(axis=1) - (before >= sample).sum(axis=1)
+    counts = table_deltas.sum(axis=0)
+    front_middle, back = counts[:2].sum(), counts[2]
+    tradeoff = None
+    if front_middle * back < 0:
+        net = abs(front_middle) - abs(back)
+        tradeoff = {
+            'stronger_front_middle': 'sample_b' if front_middle > 0 else 'sample_a',
+            'net': 'gain' if net > 0 else 'loss' if net < 0 else 'tie',
+        }
+    return {
+        'delta_by_row': dict(zip(ROW_NAMES, (counts / len(sample)).tolist(), strict=True)),
+        'paired': interval(table_deltas.sum(axis=1)),
+        'front_middle_tradeoff': tradeoff,
+    }
+
+
+def summarize_probes(probes):
+    tradeoffs = [probe['front_middle_tradeoff'] for probe in probes if probe['front_middle_tradeoff'] is not None]
+    return {
+        'overall': summarize_paired([probe['paired']['mean'] for probe in probes]),
+        'by_row': {name: summarize_paired([probe['delta_by_row'][name] for probe in probes]) for name in ROW_NAMES},
+        'front_middle_tradeoffs': {
+            outcome: sum(tradeoff['net'] == outcome for tradeoff in tradeoffs) for outcome in ('gain', 'tie', 'loss')
+        },
+    }
+
+
+def compare_sample_stability(*, deals=8, budget=8, seed=9182, max_seconds=180, rules=None, probe_budget=None):
     """Compare two full-search decisions made from independent, equal-budget samples."""
     validate_experiment(deals, budget, seed, 'smoke', 'full', max_seconds)
+    if probe_budget is not None and (type(probe_budget) is not int or not 2 <= probe_budget <= MAX_BUDGET):
+        raise ValueError(f'Probe budget must be an integer from 2 to {MAX_BUDGET}')
     started = monotonic()
 
     def check_time():
@@ -235,20 +267,25 @@ def compare_sample_stability(*, deals=8, budget=8, seed=9182, max_seconds=180, r
              np.count_nonzero(before >= sample, axis=(0, 1)))
             for sample in samples
         ]
-        a, b = [measure(choice, hands, populations, rules, include_rows=True) for choice in decisions]
-        outcomes.append(paired_outcome(index + 1, len(hand) - len({card % 52 for card in hand}), a, b))
-        records.append({
+        record = {
             'deal': index + 1,
             'same_partition': first.partition_id == second.partition_id,
             'same_row_strengths': bool(np.array_equal(before, after)),
             'strict_reversal': bool(deltas[0].sum() < 0 < deltas[1].sum()),
             'sample_a_delta_by_row': dict(zip(ROW_NAMES, (deltas[0] / budget).tolist(), strict=True)),
             'sample_b_delta_by_row': dict(zip(ROW_NAMES, (deltas[1] / budget).tolist(), strict=True)),
-            'sample_a': a,
-            'sample_b': b,
-        })
+        }
+        if probe_budget is not None:
+            check_time()
+            probe_seed = np.random.SeedSequence(seed, spawn_key=(index, 4))
+            probe = scenarios(hand, rules, DEFAULT_MIXTURE, np.random.default_rng(probe_seed), probe_budget)
+            record['probe'] = probe_tradeoff(before, after, probe)
+        a, b = [measure(choice, hands, populations, rules, include_rows=True) for choice in decisions]
+        outcomes.append(paired_outcome(index + 1, len(hand) - len({card % 52 for card in hand}), a, b))
+        record.update(sample_a=a, sample_b=b)
+        records.append(record)
     check_time()
-    return {
+    report = {
         'purpose': 'development',
         'diagnostic': 'full_search_sample_stability',
         **experiment_design(rules, deals, budget, seed),
@@ -261,6 +298,10 @@ def compare_sample_stability(*, deals=8, budget=8, seed=9182, max_seconds=180, r
         },
         'elapsed_seconds': monotonic() - started,
     }
+    if probe_budget is not None:
+        report['probe_budget'] = probe_budget
+        report['summary']['probe'] = summarize_probes([record['probe'] for record in records])
+    return report
 
 
 def main():
@@ -275,16 +316,20 @@ def main():
     parser.add_argument('--downside', action='store_true', help='compare both shortlist policies on realized outcomes')
     parser.add_argument('--resampling', action='store_true',
                         help='compare full search across independent equal-budget Monte Carlo samples')
+    parser.add_argument('--probe-budget', type=int, metavar='TABLES',
+                        help='score the fixed resampling choices on this many independent tables per deal')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Choose a new report path')
     if args.resampling and (args.shortlist_sizes is not None or args.fallback or args.downside):
         parser.error('--resampling cannot be combined with shortlist options')
+    if args.probe_budget is not None and not args.resampling:
+        parser.error('--probe-budget requires --resampling')
     try:
         settings = dict(deals=args.deals, budget=args.budget, seed=args.seed, max_seconds=args.max_seconds)
         if args.resampling:
-            report = compare_sample_stability(**settings)
+            report = compare_sample_stability(**settings, probe_budget=args.probe_budget)
         else:
             report = compare_shortlist(**settings, shortlist_sizes=args.shortlist_sizes,
                                        fallback=args.fallback, downside=args.downside)

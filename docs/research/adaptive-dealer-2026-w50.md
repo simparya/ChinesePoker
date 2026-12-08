@@ -75,6 +75,49 @@ The diagnostic took 15.32 s and peaked at 168 MiB RSS on Linux with Python
 times were 2.04/2.25 ms for A and 1.91/2.07 ms for B. Scenario generation and
 layout enumeration are outside these optimizer-only measurements.
 
+## Tuesday marginal row value
+
+`--probe-budget` gives Monday's two fixed legal layouts a third, independent
+sample from the same hypothetical opponent mixture. The probe scores both
+layouts on every shared table and sums the three row deltas with equal weight.
+Ties in a row still favor the dealer. A tradeoff counts as a gain when the
+layout with more expected front and middle wins gains more there than it
+gives up in the back. Either layout can make that tradeoff.
+
+```sh
+python -m evaluation.research_experiments --resampling --deals 12 --budget 8 --probe-budget 24 --seed 9182 --output w50-tuesday-row-value-9182.json
+python -m evaluation.research_experiments --resampling --deals 12 --budget 8 --probe-budget 24 --seed 82001 --output w50-tuesday-row-value-82001.json
+```
+
+Both arms used the full legal-set champion at
+`f9a464519eb85b1d7a5e7eeb1d26bb3df57d8b32`, with the same configured rules
+and realized populations as Monday. Each run used 12 independent deals,
+eight scenarios per layout decision and 24 separate probe tables per deal.
+The overall probe interval uses one paired mean per deal. Per-deal intervals
+describe uncertainty across that deal's hypothetical tables.
+
+| Development seed | Front B − A | Middle B − A | Back B − A | Probe total B − A and 95% interval | Net gains / ties / losses in tradeoff cases |
+| --- | ---: | ---: | ---: | --- | ---: |
+| 9182 | +0.365 | +0.010 | −0.236 | +0.139 [−0.045, +0.323] | 2 / 0 / 0 |
+| 82001 | +0.285 | −0.236 | −0.066 | −0.017 [−0.218, +0.184] | 2 / 0 / 1 |
+
+On seed 9182, deal 5, layout B gained 0.750 front and 0.958 middle wins
+while losing 0.958 back wins, for a net probe gain of 0.750. On seed 82001,
+deal 11, layout B gained 1.083 front wins and lost 1.250 back wins, for a net
+probe loss of 0.167. Its realized row-focused table lost three back wins.
+The probe and realized statistics explain different parts of the comparison.
+
+Realized A and B means were 5.389 and 5.528 on seed 9182
+(paired 95% interval −0.490 to +0.768) and 5.667 and 5.583 on seed 82001
+(−0.579 to +0.412). Tuesday's seed 9182 run reproduced Monday's layout
+choices and realized scores. Both probe and realized intervals included zero
+on both seeds. These runs establish examples of tradeoffs in both directions.
+They leave general policy improvement unresolved.
+
+The two diagnostic runs took 26.84 s and 26.59 s and peaked at approximately
+168–169 MiB RSS in the same Python and dependency environment as Monday.
+Timing includes probe generation and scoring.
+
 ## Weekly checkpoints
 
 | Day | Deliverable |
