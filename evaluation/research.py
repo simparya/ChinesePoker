@@ -18,6 +18,9 @@ import numpy as np
 
 from agents.opponent_simulator import DEFAULT_MIXTURE, arrange, scenarios
 from automation.process_paths import git_executable
+from automation.research_promotion import (
+    REGISTRATION_FIELDS, check_registration, number, paired_interval, validate_promotion_limits, validate_research_week,
+)
 from evaluation.metrics import interval
 from game.deck import deal
 from game.hand_ranking import load_rules
@@ -32,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_DEALS, MAX_BUDGET, MAX_SECONDS = 64, 24, 900
 DEVELOPMENT_SEEDS = frozenset({9182, 82001})
 OPPONENT_MC_BUDGET = 4
+REGISTERED_REFEREE_FILES = (
+    'evaluation/research_registration.py',
+    'automation/research_promotion.py',
+    'automation/process_paths.py',
+)
 
 # Only dealer hands and hypothetical ranks are supplied to a policy subprocess.
 # The realized table stays in the referee. Fresh interpreters prevent import and
@@ -196,8 +204,10 @@ def experiment_environment():
 
 
 def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='smoke',
-              challenger_method='full', max_seconds=180, root=ROOT):
+              challenger_method='full', max_seconds=180, root=ROOT, registration=None, before_cases=None):
     validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds)
+    if registration is not None and purpose != 'heldout':
+        raise ValueError('A registration requires a held-out evaluation')
 
     started = time.monotonic()
 
@@ -207,52 +217,195 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
             raise TimeoutError('Research runtime budget exhausted')
         return seconds
 
-    identities = pinned_revisions(root, champion, challenger)
+    extra_files = REGISTERED_REFEREE_FILES if registration is not None else ()
+    identities = pinned_revisions(root, champion, challenger, extra_referee_files=extra_files)
     with tempfile.TemporaryDirectory(prefix='dealer-benchmark-') as temporary:
-        snapshots = {name: Path(temporary) / name for name in ('champion', 'challenger')}
+        snapshot_root = Path(temporary).resolve()
+        snapshots = {name: snapshot_root / name for name in ('champion', 'challenger')}
         for name, commit in (('champion', champion), ('challenger', challenger)):
             export_revision(root, commit, snapshots[name])
         rules = load_rules(snapshots['champion'] / 'config/rules.yaml')
-        observations, tables = cases(rules, deals, budget, seed, remaining)
         design = experiment_design(rules, deals, budget, seed)
+        report = {
+            'version': 1, 'purpose': purpose, **identities, **design,
+            'methods': {'champion': 'full', 'challenger': challenger_method},
+            'environment': experiment_environment(),
+        }
+        if registration is not None and any(report[field] != registration[field] for field in REGISTRATION_FIELDS):
+            raise ValueError('The registered design does not match this referee, policy pair, or environment')
+        if before_cases is not None:
+            remaining()
+            before_cases()
+        observations, tables = cases(rules, deals, budget, seed, remaining)
         encoded = json.dumps([design, observations, tables], sort_keys=True, separators=(',', ':'))
         manifest = hashlib.sha256(encoded.encode()).hexdigest()
+        if registration is not None and registration.get('manifest_sha256', manifest) != manifest:
+            raise ValueError('Generated tables do not match the registered manifest')
         shared = {'rules': rules.metadata(), 'mixture': DEFAULT_MIXTURE, 'observations': observations}
         runs = {name: _evaluate(snapshot, dict(shared, method='full' if name == 'champion' else challenger_method), remaining)
                 for name, snapshot in snapshots.items()}
         metrics, paired, by_population = summarize(tables, runs, rules)
     remaining()
     return {
-        'version': 1, 'purpose': purpose, **identities, **design, 'manifest_sha256': manifest,
-        'methods': {'champion': 'full', 'challenger': challenger_method},
-        'environment': experiment_environment(),
+        **report, 'manifest_sha256': manifest,
         'policies': metrics, 'paired': paired, 'by_population': by_population,
         'elapsed_seconds': time.monotonic() - started,
     }
 
 
+def benchmark_registered(registration, *, max_seconds=180, root=ROOT, before_cases=None):
+    """Check a frozen design and score its exact held-out settings."""
+    if (not isinstance(registration, dict) or type(registration.get('version')) is not int
+            or registration['version'] != 1):
+        raise ValueError('A version 1 registration is required')
+    validate_research_week(registration['research_week'])
+    validate_promotion_limits(registration['deals'], registration['promotion'])
+    if any(type(registration[field]) is not int for field in ('seed', 'budget')):
+        raise ValueError('The registered seed and budget must be integers')
+    if registration['champion_sha'] == registration['challenger_sha']:
+        raise ValueError('Champion and challenger must be different revisions')
+    if 'manifest_sha256' in registration and not re.fullmatch('[a-f0-9]{64}', registration['manifest_sha256']):
+        raise ValueError('Invalid registered manifest')
+    return benchmark(
+        registration['champion_sha'], registration['challenger_sha'],
+        deals=registration['deals'], budget=registration['budget'], seed=registration['seed'],
+        purpose='heldout', challenger_method=registration['methods']['challenger'],
+        max_seconds=max_seconds, root=root, registration=registration, before_cases=before_cases,
+    )
+
+
+def validate_report_policy(policy, deals):
+    """Check the policy metrics produced by version 1 without applying promotion thresholds."""
+    ranges = {
+        'mean_rows_won': (0, 9),
+        'lower_tail_rows_won': (0, 9),
+        'probability_at_least_five': (0, 1),
+        'overall_tie_probability': (0, 1),
+        'p95_latency_seconds': (0, sys.float_info.max),
+        'mean_candidates': (0, sys.float_info.max),
+    }
+    if not isinstance(policy, dict) or any(not number(policy.get(key), *bounds) for key, bounds in ranges.items()):
+        raise ValueError('Invalid policy metrics')
+    counts = {'minimum_rows_won': 9, 'duplicate_heavy_deals': deals,
+              'peak_rss_bytes': sys.maxsize, 'illegal_arrangements': 0}
+    if any(type(policy.get(key)) is not int or not 0 <= policy[key] <= limit for key, limit in counts.items()):
+        raise ValueError('Invalid policy metrics')
+    rows = policy.get('per_row_mean_wins')
+    if not isinstance(rows, list) or len(rows) != 3 or any(not number(value, 0, 3) for value in rows):
+        raise ValueError('Invalid policy metrics')
+    if 'duplicate_heavy_mean_rows_won' not in policy:
+        raise ValueError('Invalid policy metrics')
+    duplicate_mean = policy['duplicate_heavy_mean_rows_won']
+    if policy['duplicate_heavy_deals'] == 0:
+        if duplicate_mean is not None:
+            raise ValueError('Invalid policy metrics')
+    elif not number(duplicate_mean, 0, 9):
+        raise ValueError('Invalid policy metrics')
+
+
+def recover_registered_report(path, registration):
+    from evaluation.research_registration import recover_record
+
+    def validate(report):
+        check_registration(report, registration)
+        populations, policies = report['by_population'], report['policies']
+        if (not isinstance(populations, dict) or set(populations) != set(registration['populations'])
+                or not isinstance(policies, dict) or set(policies) != {'champion', 'challenger'}
+                or not number(report.get('elapsed_seconds'), 0, sys.float_info.max)):
+            raise ValueError('Incomplete registered report')
+        for policy in policies.values():
+            validate_report_policy(policy, report['deals'])
+        for group in (report['paired'], *populations.values()):
+            paired_interval(group, report['deals'])
+
+    recover_record(path, validate)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--champion', required=True)
-    parser.add_argument('--challenger', required=True)
+    parser = argparse.ArgumentParser(description=__doc__, argument_default=argparse.SUPPRESS, allow_abbrev=False)
+    parser.add_argument('--registration', type=Path, help='read all held-out settings from a private registration')
+    parser.add_argument('--recover-report', action='store_true', help='verify and sync an existing registered report')
+    parser.add_argument('--champion')
+    parser.add_argument('--challenger')
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--deals', type=int, default=3)
-    parser.add_argument('--budget', type=int, default=4)
-    parser.add_argument('--seed', type=int, default=82001)
-    parser.add_argument('--max-seconds', type=int, default=180)
-    parser.add_argument('--purpose', choices=('smoke', 'heldout'), default='smoke')
-    parser.add_argument('--challenger-method', choices=('full', 'pruned', 'experimental'), default='full')
+    parser.add_argument('--deals', type=int)
+    parser.add_argument('--budget', type=int)
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--max-seconds', type=int)
+    parser.add_argument('--purpose', choices=('smoke', 'heldout'))
+    parser.add_argument('--challenger-method', choices=('full', 'pruned', 'experimental'))
     options = vars(parser.parse_args())
     path = options.pop('output')
-    if path.exists():
+    registration_path = options.pop('registration', None)
+    recover = options.pop('recover_report', False)
+    if recover and (registration_path is None or options):
+        parser.error('--recover-report requires --registration and --output only')
+    if not recover and (path.exists() or path.is_symlink()):
+        if registration_path is not None:
+            parser.error('The report path already exists. Use --recover-report to verify and sync it.')
         parser.error('Choose a new report path')
+    if not path.parent.is_dir():
+        parser.error('The report directory must exist before evaluation')
+    if registration_path is not None and options.keys() - {'max_seconds'}:
+        parser.error('--registration supplies the revisions, seed, purpose, method, deals, and budget')
+    if registration_path is None and not {'champion', 'challenger'} <= options.keys():
+        parser.error('Supply --registration or both --champion and --challenger')
+    reserved = False
     try:
-        report = benchmark(**options)
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        parser.exit(1, 'Research benchmark blocked. Check Git revisions, legal layouts, and execution budgets.\n')
-    with path.open('x', encoding='utf-8') as stream:
-        json.dump(report, stream, indent=2, allow_nan=False)
-        stream.write('\n')
+        if registration_path is not None:
+            from evaluation.research_registration import (
+                REPORT_LOCK_DIRECTORY, RecordDurabilityError, ReportDestinationBusy,
+                check_report_destination, claim_report_destination, reserve_run, run_marker, write_record,
+            )
+
+            registration = json.loads(registration_path.read_text(encoding='utf-8'))
+            if recover:
+                recover_registered_report(path, registration)
+                print('Verified and synced the existing report against the registration.')
+                return
+            path = path.parent.resolve() / path.name
+            marker = run_marker(registration['seed'])
+            already_reserved = 'This held-out sample has a run marker. Keep it and reconcile the prior run before retrying.\n'
+            if path.is_relative_to(marker.parent) or REPORT_LOCK_DIRECTORY in (part.casefold() for part in path.parts):
+                parser.error('Choose a report path outside the run state and report lock paths')
+            if marker.exists() or marker.is_symlink():
+                parser.exit(1, already_reserved)
+
+            def reserve():
+                nonlocal reserved
+                try:
+                    reserve_run(marker, path, registration['research_week'])
+                except FileExistsError:
+                    parser.exit(1, already_reserved)
+                except RecordDurabilityError:
+                    parser.exit(1, 'Run marker was linked but durability was not confirmed. '
+                                'Evaluation did not start. Keep the marker for review.\n')
+                reserved = True
+
+            try:
+                check_report_destination(path)
+            except OSError:
+                parser.exit(1, 'Report destination failed the hard-link or sync check. Evaluation did not start.\n')
+            try:
+                with claim_report_destination(path):
+                    report = benchmark_registered(registration, before_cases=reserve, **options)
+                    write_record(path, report)
+            except ReportDestinationBusy:
+                parser.exit(1, 'Another run has claimed or published this report path. Evaluation did not start.\n')
+            except RecordDurabilityError:
+                parser.exit(1, 'A complete report was linked, but durability was not confirmed. '
+                            'Keep the file and use --recover-report with the same paths.\n')
+        else:
+            report = benchmark(**options)
+            with path.open('x', encoding='utf-8') as stream:
+                json.dump(report, stream, indent=2, allow_nan=False)
+                stream.write('\n')
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+        if recover:
+            parser.exit(1, 'Report recovery blocked. Keep the original evidence and check the report and registration.\n')
+        if reserved:
+            parser.exit(1, 'Registered run did not finish publishing. Keep its run marker and reconcile before retrying.\n')
+        parser.exit(1, 'Research benchmark blocked. Check the registration, environment, revisions, and execution budget.\n')
 
 
 if __name__ == '__main__':

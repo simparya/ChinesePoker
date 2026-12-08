@@ -1,17 +1,22 @@
 """Prepare a held-out registration from pinned revisions without running an evaluation."""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import stat
 # Handle errors from the shared Git helpers.
 from subprocess import SubprocessError  # nosec B404
+import sys
 from tempfile import TemporaryDirectory
 
 from automation.research_promotion import validate_promotion_limits, validate_research_week
 from evaluation.research import (
     MAX_SECONDS,
+    REGISTERED_REFEREE_FILES,
     ROOT,
     experiment_design,
     experiment_environment,
@@ -29,6 +34,7 @@ DEFAULT_LIMITS = {
     'max_latency_ratio': 1.25,
     'max_p95_latency_seconds': 2.0,
 }
+REPORT_LOCK_DIRECTORY = '.dealer-report-locks'
 
 
 def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
@@ -43,7 +49,7 @@ def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
     limits = {**DEFAULT_LIMITS, **(promotion or {}), 'min_deals': deals}
     validate_promotion_limits(deals, limits)
     revisions = pinned_revisions(root, champion, challenger,
-                                 extra_referee_files=('evaluation/research_registration.py',))
+                                 extra_referee_files=REGISTERED_REFEREE_FILES)
     with TemporaryDirectory(prefix='dealer-registration-') as temporary:
         snapshot_root = Path(temporary).resolve()
         champion_path = snapshot_root / 'champion'
@@ -67,43 +73,158 @@ def read_seed(path):
     return int(seed)
 
 
-def verify_existing(directory, name, expected):
-    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+class RecordDurabilityError(OSError):
+    """A complete record was linked before a publication error."""
+
+
+class ReportDestinationBusy(OSError):
+    """A report path was claimed or filled by another run."""
+
+
+def sync_storage(descriptor):
+    if sys.platform == 'darwin':
+        fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
+    else:
+        os.fsync(descriptor)
+
+
+def require_private_directory(directory):
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError('Expected an owner-only directory')
+
+
+@contextmanager
+def claim_report_destination(output):
+    """Keep the report name exclusive among registered runs until publication."""
+    directory = output.parent / REPORT_LOCK_DIRECTORY
+    require_private_directory(directory)
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # Retain the inode so concurrent openers always coordinate on the same lock.
+        descriptor = os.open(output.name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                             0o600, dir_fd=directory_fd)
+    finally:
+        os.close(directory_fd)
     try:
         mode = os.fstat(descriptor).st_mode
         if not stat.S_ISREG(mode) or mode & 0o077:
-            raise ValueError('Existing destination is not a private registration file')
-        with os.fdopen(descriptor, 'rb', closefd=False) as stream:
-            if stream.read(len(expected) + 1) != expected:
-                raise ValueError('Existing registration does not match the request')
-        os.fsync(descriptor)
+            raise ValueError('Report lock must be a private regular file')
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ReportDestinationBusy from error
+        if output.exists() or output.is_symlink():
+            raise ReportDestinationBusy
+        yield
     finally:
         os.close(descriptor)
 
 
-def write_registration(output, registration):
-    """Publish a new registration or verify a matching retry."""
+def run_marker(seed):
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError('Invalid evaluation seed')
+    # The key and its input belong in private evaluator storage.
+    identity = sha256(seed.to_bytes(4, 'big')).hexdigest()
+    return Path.home().resolve() / '.chinesepoker-dealer-runs' / f'{identity}.json'
+
+
+def reserve_run(marker, output, research_week):
+    state = marker.parent
+    require_private_directory(state)
+    # Persist the state directory's own name before publishing a marker inside it.
+    parent = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        sync_storage(parent)
+    finally:
+        os.close(parent)
+    write_record(marker, {'version': 1, 'state': 'started', 'report': str(output), 'research_week': research_week})
+
+
+@contextmanager
+def open_private_record(directory, name):
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        mode = os.fstat(descriptor).st_mode
+        if not stat.S_ISREG(mode) or mode & 0o077:
+            raise ValueError('Existing destination is not a private regular file')
+        with os.fdopen(descriptor, 'rb', closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(descriptor)
+
+
+def verify_existing(directory, name, expected):
+    with open_private_record(directory, name) as stream:
+        if stream.read(len(expected) + 1) != expected:
+            raise ValueError('Existing registration does not match the request')
+        sync_storage(stream.fileno())
+
+
+def recover_record(output, validate):
+    """Verify and sync a private record in place."""
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with open_private_record(directory, output.name) as stream:
+            validate(json.load(stream))
+            sync_storage(stream.fileno())
+        sync_storage(directory)
+    finally:
+        os.close(directory)
+
+
+def check_report_destination(output):
+    """Probe the publication operations in the report's parent directory."""
+    directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with TemporaryDirectory(prefix='.dealer-report-probe-', dir=output.parent) as temporary:
+            staging = Path(temporary)
+            pending = staging / 'probe'
+            with pending.open('xb') as stream:
+                sync_storage(stream.fileno())
+            probe_name = staging.name + '.link'
+            os.link(pending, probe_name, dst_dir_fd=directory)
+            os.unlink(probe_name, dir_fd=directory)
+        sync_storage(directory)
+    finally:
+        os.close(directory)
+
+
+def write_record(output, record, *, verify_retry=False):
+    """Publish a complete private record without replacing an existing file."""
     # Stage beside the destination so linking is atomic and refuses replacement.
     directory = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    created = False
     try:
         with TemporaryDirectory(prefix='.dealer-registration-', dir=output.parent) as temporary:
             pending = Path(temporary) / 'registration.json'
             with open(pending, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
-                json.dump(registration, stream, indent=2, allow_nan=False)
+                json.dump(record, stream, indent=2, allow_nan=False)
                 stream.write('\n')
                 stream.flush()
-                os.fsync(stream.fileno())
+                sync_storage(stream.fileno())
             try:
                 os.link(pending, output.name, dst_dir_fd=directory)
                 created = True
             except FileExistsError:
+                if not verify_retry:
+                    raise
                 verify_existing(directory, output.name, pending.read_bytes())
                 created = False
         # The file sync makes its bytes durable. The directory sync persists its name.
-        os.fsync(directory)
+        sync_storage(directory)
         return created
+    except OSError as error:
+        if created:
+            raise RecordDurabilityError(f'Record linked, but durability was not confirmed: {error}') from error
+        raise
     finally:
         os.close(directory)
+
+
+def write_registration(output, registration):
+    return write_record(output, registration, verify_retry=True)
 
 
 def main():

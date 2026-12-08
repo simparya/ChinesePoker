@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,7 +22,7 @@ SEED = 280491
 def archives(monkeypatch):
     def pins(root, champion, challenger, *, extra_referee_files):
         assert (champion, challenger) == (CHAMPION, CHALLENGER)
-        assert extra_referee_files == ('evaluation/research_registration.py',)
+        assert extra_referee_files == research.REGISTERED_REFEREE_FILES
         return PINNED
 
     def archive(root, sha, target):
@@ -167,11 +168,54 @@ def test_cli_rejects_malformed_seed_without_printing_its_contents(tmp_path, monk
 
 
 
+@pytest.mark.parametrize('platform', ['darwin', 'linux'])
+def test_record_syncs_file_before_link_and_directory_after_link(tmp_path, monkeypatch, platform):
+    output = tmp_path / 'registration.json'
+    record = {'version': 1, 'seed': SEED}
+    events = []
+    command = 51
+
+    def record_sync(descriptor):
+        events.append((stat.S_ISDIR(os.fstat(descriptor).st_mode), output.exists()))
+
+    def full_sync(descriptor, operation):
+        assert platform == 'darwin' and operation == command
+        record_sync(descriptor)
+
+    def regular_sync(descriptor):
+        assert platform == 'linux'
+        record_sync(descriptor)
+
+    monkeypatch.setattr(registration, 'sys', SimpleNamespace(platform=platform))
+    monkeypatch.setattr(registration.fcntl, 'F_FULLFSYNC', command, raising=False)
+    monkeypatch.setattr(registration.fcntl, 'fcntl', full_sync)
+    monkeypatch.setattr(registration.os, 'fsync', regular_sync)
+    registration.write_record(output, record)
+    assert events == [(False, False), (True, True)]
+
+    events.clear()
+
+    def validate(value):
+        assert value == record
+
+    registration.recover_record(output, validate)
+    assert events == [(False, True), (True, True)]
+
+
+def test_report_claim_supports_the_filesystems_maximum_basename(tmp_path):
+    name = 'r' * os.pathconf(tmp_path, 'PC_NAME_MAX')
+    output = tmp_path / name
+    record = {'version': 1}
+    with registration.claim_report_destination(output):
+        registration.write_record(output, record)
+    assert json.loads(output.read_text()) == record
+
+
 def test_failed_directory_sync_is_recovered_by_verifying_the_link(tmp_path, monkeypatch):
     output = tmp_path / 'registration.json'
     record = {'version': 1, 'seed': SEED}
     syncs = []
-    real_fsync = os.fsync
+    real_sync = registration.sync_storage
 
     def fsync(descriptor):
         if stat.S_ISDIR(os.fstat(descriptor).st_mode):
@@ -181,9 +225,9 @@ def test_failed_directory_sync_is_recovered_by_verifying_the_link(tmp_path, monk
                 raise OSError('Synthetic failure after linking')
         else:
             syncs.append('file')
-        real_fsync(descriptor)
+        real_sync(descriptor)
 
-    monkeypatch.setattr(registration.os, 'fsync', fsync)
+    monkeypatch.setattr(registration, 'sync_storage', fsync)
     with pytest.raises(OSError, match='Synthetic failure after linking'):
         registration.write_registration(output, record)
     inode = output.stat().st_ino

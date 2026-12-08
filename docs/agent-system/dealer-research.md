@@ -91,8 +91,8 @@ tables. The registration command reads the champion's archived rules and the
 referee's environment and opponent design. The independent evaluator supplies
 the fresh seed and reviews the thresholds before saving the record privately.
 
-Run the benchmark with `--purpose heldout`, the registered settings and
-`--challenger-method experimental` for the experimental entry point. Independent QA supplies a JSON record with `challenger_sha`, `independent_review`, `checks_passed` and `no_hidden_information`. Preserve supporting review and test records separately. Run:
+Run the benchmark with `--registration registration.json` to verify and use
+the frozen settings before scoring. Independent QA supplies a JSON record with `challenger_sha`, `independent_review`, `checks_passed` and `no_hidden_information`. Preserve supporting review and test records separately. Run:
 
 ```sh
 python -m automation.research_promotion --report final-report.json \

@@ -36,7 +36,8 @@ generating tables. The seed stays out of the registration command's arguments.
 The command rejects built-in development seeds and publishes the completed JSON
 with owner-only permissions on POSIX. Use a destination that supports hard
 links and directory synchronization. The command syncs the record and its
-parent directory before reporting success.
+parent directory before reporting success. On macOS it requires
+`F_FULLFSYNC` support on both. Linux uses `fsync`.
 
 If acknowledgment is interrupted before scoring, retry the same command with
 the original inputs and destination. It verifies an exact match against any
@@ -57,13 +58,51 @@ to see the available overrides.
 
 ## Run and review the registered design
 
-Use the same referee revision and dependency environment. Repeat the registered
-arguments from the evaluator's private environment. The benchmark receives the
-seed as an argument at scoring time. Keep the final output with the evaluator.
+Use the same referee revision and dependency environment. Give the benchmark
+the private registration file and a fresh output path.
 
 ```sh
-python -m evaluation.research --purpose heldout --champion "$CHAMPION_SHA" --challenger "$CHALLENGER_SHA" --challenger-method experimental --seed "$(cat "$HELDOUT_SEED_FILE")" --deals 40 --budget 16 --output final-report.json
+python -m evaluation.research --registration registration.json --output final-report.json
 ```
+
+The benchmark reads the frozen design from that record and checks the
+revisions, champion rules, opponent design, and dependency environment before
+generating deals. If the record includes a scenario manifest, the benchmark
+also checks it before scoring. The seed stays out of process arguments.
+Before generating deals, the registered command also checks that the report
+directory supports hard links and synchronization. It holds an exclusive lock
+for the report name through publication. A competing registered run stops
+before scoring and can choose another output. The private lock file uses the
+report basename inside a `.dealer-report-locks` directory alongside the
+report. The process releases its lock when it exits. Preserve the lock file
+while any process could still be using that path.
+
+The command syncs a private run marker at
+`~/.chinesepoker-dealer-runs/` before generating deals. The marker is keyed
+by the frozen seed and records the research week and intended report path.
+It remains after success or interruption. In the same evaluator account,
+restoring the registration to a different path or changing its week still
+uses the same marker. Keep this directory private and durable, and preserve
+it when moving evaluation to a new account or host. Reconcile any missing
+state before running a restored registration.
+
+If the completed report was linked but its durability could not be confirmed,
+keep the original report at its existing path. Verify its registered settings
+and sync it in place with:
+
+```sh
+python -m evaluation.research --registration registration.json --output final-report.json --recover-report
+```
+
+Recovery uses the existing file and generates no new deals. A successful
+recovery confirms that all version 1 report fields are present, the registered
+design matches, and file and directory sync completed. Use independent review
+to establish provenance. If the report is missing, incomplete, or mismatched,
+preserve the run marker and consult the evaluator's durable copies. Reconcile
+the interrupted run with independent review. When review confirms that the
+process stopped before generating any held-out tables, archive the marker and
+the evidence before retrying. Otherwise, record the sample as used and retain
+the champion until a separately registered evaluation.
 
 Submit the report and registration to the [advisory promotion gate](../agent-system/dealer-research.md#advisory-promotion)
 with independent QA evidence. Inconclusive or negative results retain the
