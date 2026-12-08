@@ -36,7 +36,8 @@ generating tables. The seed stays out of the registration command's arguments.
 The command rejects built-in development seeds and publishes the completed JSON
 with owner-only permissions on POSIX. Use a destination that supports hard
 links and directory synchronization. The command syncs the record and its
-parent directory before reporting success.
+parent directory before reporting success. On macOS it requires
+`F_FULLFSYNC` support on both. Linux uses `fsync`.
 
 If acknowledgment is interrupted before scoring, retry the same command with
 the original inputs and destination. It verifies an exact match against any
@@ -69,12 +70,21 @@ revisions, champion rules, opponent design, and dependency environment before
 generating deals. If the record includes a scenario manifest, the benchmark
 also checks it before scoring. The seed stays out of process arguments.
 Before generating deals, the registered command also checks that the report
-directory supports hard links and synchronization. After the checks pass, it
-syncs an exclusive private run marker beside the registration, for example
-`registration.json.run.json`. The marker records the intended report path and
-stays in place after success or interruption. A new invocation using that
-registration stops at the marker even if a different output path is supplied.
-Keep the registration and marker together in the evaluator's durable storage.
+directory supports hard links and synchronization. It holds an exclusive lock
+for the report name through publication. A competing registered run stops
+before scoring and can choose another output. The private lock file uses the
+report basename inside a `.dealer-report-locks` directory alongside the
+report. The process releases its lock when it exits. Preserve the lock file
+while any process could still be using that path.
+
+The command syncs a private run marker at
+`~/.chinesepoker-dealer-runs/` before generating deals. The marker is keyed
+by the frozen seed and records the research week and intended report path.
+It remains after success or interruption. In the same evaluator account,
+restoring the registration to a different path or changing its week still
+uses the same marker. Keep this directory private and durable, and preserve
+it when moving evaluation to a new account or host. Reconcile any missing
+state before running a restored registration.
 
 If the completed report was linked but its durability could not be confirmed,
 keep the original report at its existing path. Verify its registered settings

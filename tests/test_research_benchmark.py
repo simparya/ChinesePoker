@@ -4,9 +4,14 @@ import numpy as np
 import pytest
 
 from agents.opponent_simulator import arrange
-from evaluation import research
+from evaluation import research, research_registration
 from game.deck import deal
 from game.hand_ranking import Rules
+
+
+@pytest.fixture(autouse=True)
+def private_evaluator_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
 
 
 def fixture():
@@ -145,12 +150,12 @@ def test_registration_cli_disallows_overrides_and_writes_a_private_report(tmp_pa
     import sys
 
     registration = tmp_path / 'registration.json'
-    registration.write_text('{"seed": 280491}', encoding='utf-8')
+    registration.write_text('{"seed": 280491, "research_week": "2026-49"}', encoding='utf-8')
     output = tmp_path / 'report.json'
     argv = ['research', '--registration', str(registration), '--output', str(output)]
 
     def run(frozen, *, max_seconds, before_cases):
-        assert frozen == {'seed': 280491} and max_seconds == 95
+        assert frozen == {'seed': 280491, 'research_week': '2026-49'} and max_seconds == 95
         before_cases()
         return {'purpose': 'heldout'}
 
@@ -209,7 +214,7 @@ def test_registered_report_sync_failure_is_distinguished_and_recoverable(
     argv = ['research', '--registration', str(registration), '--output', str(output)]
     monkeypatch.setattr(sys, 'argv', argv)
     started = False
-    real_fsync = os.fsync
+    real_sync = research_registration.sync_storage
 
     def benchmark(frozen, *, before_cases):
         nonlocal started
@@ -222,18 +227,20 @@ def test_registered_report_sync_failure_is_distinguished_and_recoverable(
     def sync(descriptor):
         if started and stat.S_ISDIR(os.fstat(descriptor).st_mode) == after_link:
             raise OSError('Synthetic sync failure')
-        real_fsync(descriptor)
+        real_sync(descriptor)
 
     with monkeypatch.context() as context:
-        context.setattr(os, 'fsync', sync)
+        context.setattr(research_registration, 'sync_storage', sync)
         with pytest.raises(SystemExit, match='1'):
             research.main()
 
     error = capsys.readouterr().err
     assert ('durability was not confirmed' in error) == after_link
     assert output.exists() == after_link
-    marker = registration.with_name(registration.name + '.run.json')
-    assert json.loads(marker.read_text()) == {'version': 1, 'state': 'started', 'report': str(output)}
+    marker = research_registration.run_marker(frozen_trial['seed'])
+    assert json.loads(marker.read_text()) == {
+        'version': 1, 'state': 'started', 'report': str(output), 'research_week': frozen_trial['research_week'],
+    }
     assert marker.stat().st_mode & 0o077 == 0
 
     def unexpected(*args, **kwargs):
@@ -241,9 +248,14 @@ def test_registered_report_sync_failure_is_distinguished_and_recoverable(
 
     monkeypatch.setattr(research, 'benchmark_registered', unexpected)
     if not after_link:
-        for name in ('report.json', 'alternate.json'):
+        copied = tmp_path / 'restored' / 'backup.json'
+        copied.parent.mkdir()
+        copied.write_bytes(registration.read_bytes())
+        relabeled = copied.with_name('relabeled.json')
+        relabeled.write_text(json.dumps({**frozen_trial, 'research_week': '2026-50'}), encoding='utf-8')
+        for source, name in ((registration, 'report.json'), (copied, 'alternate.json'), (relabeled, 'new-week.json')):
             retry = tmp_path / name
-            monkeypatch.setattr(sys, 'argv', [*argv[:-1], str(retry)])
+            monkeypatch.setattr(sys, 'argv', ['research', '--registration', str(source), '--output', str(retry)])
             with pytest.raises(SystemExit, match='1'):
                 research.main()
             assert 'run marker' in capsys.readouterr().err
@@ -308,7 +320,7 @@ def test_registered_cli_checks_hardlinks_before_scoring(tmp_path, monkeypatch, c
     import sys
 
     registration = tmp_path / 'registration.json'
-    registration.write_text('{}', encoding='utf-8')
+    registration.write_text('{"seed": 280491, "research_week": "2026-49"}', encoding='utf-8')
     output = tmp_path / 'report.json'
 
     def unsupported(*args, **kwargs):
@@ -353,10 +365,10 @@ def test_run_marker_sync_failure_stops_before_case_generation(tmp_path, monkeypa
     import sys
 
     registration = tmp_path / 'registration.json'
-    registration.write_text('{}', encoding='utf-8')
+    registration.write_text('{"seed": 280491, "research_week": "2026-49"}', encoding='utf-8')
     output = tmp_path / 'report.json'
-    marker = registration.with_name(registration.name + '.run.json')
-    original_sync = os.fsync
+    marker = research_registration.run_marker(280491)
+    original_sync = research_registration.sync_storage
 
     def sync(descriptor):
         if stat.S_ISDIR(os.fstat(descriptor).st_mode) and marker.exists():
@@ -367,7 +379,7 @@ def test_run_marker_sync_failure_stops_before_case_generation(tmp_path, monkeypa
         before_cases()
         pytest.fail('Cases cannot start before the marker is synced')
 
-    monkeypatch.setattr(os, 'fsync', sync)
+    monkeypatch.setattr(research_registration, 'sync_storage', sync)
     monkeypatch.setattr(research, 'benchmark_registered', benchmark)
     monkeypatch.setattr(sys, 'argv', ['research', '--registration', str(registration), '--output', str(output)])
     with pytest.raises(SystemExit, match='1'):
@@ -375,3 +387,66 @@ def test_run_marker_sync_failure_stops_before_case_generation(tmp_path, monkeypa
     assert 'Evaluation did not start' in capsys.readouterr().err
     assert json.loads(marker.read_text())['state'] == 'started'
     assert not output.exists()
+
+
+def test_two_registrations_cannot_score_for_the_same_output(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    first, second = (tmp_path / name for name in ('first.json', 'second.json'))
+    first.write_text('{"seed": 280491, "research_week": "2026-49"}', encoding='utf-8')
+    second.write_text('{"seed": 280492, "research_week": "2026-50"}', encoding='utf-8')
+    output = tmp_path / 'report.json'
+    alias = tmp_path / 'alias'
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    scored = []
+
+    def invoke(source, destination):
+        with monkeypatch.context() as context:
+            context.setattr(sys, 'argv', ['research', '--registration', str(source), '--output', str(destination)])
+            research.main()
+
+    def benchmark(frozen, *, before_cases):
+        before_cases()
+        week = frozen['research_week']
+        scored.append(week)
+        if week == '2026-49':
+            with pytest.raises(SystemExit, match='1'):
+                invoke(second, alias / output.name)
+            assert 'claimed or published' in capsys.readouterr().err
+            assert not research_registration.run_marker(280492).exists()
+        return frozen
+
+    monkeypatch.setattr(research, 'benchmark_registered', benchmark)
+    invoke(first, output)
+    assert json.loads(output.read_text())['research_week'] == '2026-49'
+    assert scored == ['2026-49']
+    invoke(second, tmp_path / 'another-report.json')
+    assert scored == ['2026-49', '2026-50']
+
+
+def test_registered_cli_refuses_a_report_symlink_created_during_setup(tmp_path, monkeypatch, capsys):
+    import sys
+
+    registration = tmp_path / 'registration.json'
+    registration.write_text('{"seed": 280491, "research_week": "2026-49"}', encoding='utf-8')
+    output = tmp_path / 'report.json'
+    target = tmp_path / 'missing.json'
+    read_text = Path.read_text
+
+    def read(path, **options):
+        if path == registration:
+            output.symlink_to(target)
+        return read_text(path, **options)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('An occupied report name must stop before scoring')
+
+    monkeypatch.setattr(Path, 'read_text', read)
+    monkeypatch.setattr(research, 'benchmark_registered', unexpected)
+    monkeypatch.setattr(sys, 'argv', ['research', '--registration', str(registration), '--output', str(output)])
+    with pytest.raises(SystemExit, match='1'):
+        research.main()
+    assert 'claimed or published' in capsys.readouterr().err
+    assert output.is_symlink() and not target.exists()
+    assert not research_registration.run_marker(280491).exists()

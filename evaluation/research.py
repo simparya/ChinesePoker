@@ -353,25 +353,28 @@ def main():
     reserved = False
     try:
         if registration_path is not None:
-            from evaluation.research_registration import RecordDurabilityError, check_report_destination, write_record
+            from evaluation.research_registration import (
+                REPORT_LOCK_DIRECTORY, RecordDurabilityError, ReportDestinationBusy,
+                check_report_destination, claim_report_destination, reserve_run, run_marker, write_record,
+            )
 
-            registration_path = registration_path.resolve()
             registration = json.loads(registration_path.read_text(encoding='utf-8'))
             if recover:
                 recover_registered_report(path, registration)
                 print('Verified and synced the existing report against the registration.')
                 return
-            marker = registration_path.with_name(registration_path.name + '.run.json')
-            already_reserved = 'This registration has a run marker. Keep it and reconcile the prior run before retrying.\n'
-            if path.resolve() == marker:
-                parser.error('Choose a report path separate from the run marker')
+            path = path.parent.resolve() / path.name
+            marker = run_marker(registration['seed'])
+            already_reserved = 'This held-out sample has a run marker. Keep it and reconcile the prior run before retrying.\n'
+            if path.is_relative_to(marker.parent) or REPORT_LOCK_DIRECTORY in (part.casefold() for part in path.parts):
+                parser.error('Choose a report path outside the run state and report lock paths')
             if marker.exists() or marker.is_symlink():
                 parser.exit(1, already_reserved)
 
             def reserve():
                 nonlocal reserved
                 try:
-                    write_record(marker, {'version': 1, 'state': 'started', 'report': str(path.resolve())})
+                    reserve_run(marker, path, registration['research_week'])
                 except FileExistsError:
                     parser.exit(1, already_reserved)
                 except RecordDurabilityError:
@@ -383,9 +386,12 @@ def main():
                 check_report_destination(path)
             except OSError:
                 parser.exit(1, 'Report destination failed the hard-link or sync check. Evaluation did not start.\n')
-            report = benchmark_registered(registration, before_cases=reserve, **options)
             try:
-                write_record(path, report)
+                with claim_report_destination(path):
+                    report = benchmark_registered(registration, before_cases=reserve, **options)
+                    write_record(path, report)
+            except ReportDestinationBusy:
+                parser.exit(1, 'Another run has claimed or published this report path. Evaluation did not start.\n')
             except RecordDurabilityError:
                 parser.exit(1, 'A complete report was linked, but durability was not confirmed. '
                             'Keep the file and use --recover-report with the same paths.\n')
