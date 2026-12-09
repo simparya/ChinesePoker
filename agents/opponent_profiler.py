@@ -3,7 +3,7 @@ import numpy as np
 from game.hand_ranking import BASE, rank
 from game.layout import enumerate_layouts
 from game.deck import deal
-from .opponent_simulator import POLICIES, arrange, validate_mixture
+from .opponent_simulator import arrange, validate_mixture
 from .tradeoff_evaluator import recipe_index
 
 
@@ -17,22 +17,54 @@ class OpponentProfiler:
         self.counts = self.prior.copy()
         self.forgetting = forgetting
         self.histograms = None
+        self.joint_histograms = None
         self.observations = 0
         self.front_counts = np.ones(4)
         self.middle_counts = np.ones(10)
         self.back_counts = np.ones(10)
         self.concentration = []
 
-    def calibrate(self, rules, seed=701, hands=12):
+    def calibrate(self, rules, seed=701, hands=12, *, joint_prior_strength=None, check_time=None):
+        """Fit the marginal model and, optionally, a joint model shrunk toward it."""
+        if joint_prior_strength is not None and not (np.isfinite(joint_prior_strength) and joint_prior_strength > 0):
+            raise ValueError('Joint prior strength must be finite and positive')
         rng = np.random.default_rng(seed)
         hist = np.ones((len(self.names),3,10))
+        triples = np.zeros((len(self.names), 10, 10, 10)) if joint_prior_strength is not None else None
         for _ in range(hands):
+            if check_time is not None:
+                check_time()
             hand = deal(rng)[0]
             for k, policy in enumerate(self.names):
                 rows = arrange(hand, policy, rules, rng)
-                for j, row in enumerate(rows):
-                    hist[k,j,rank(row,rules)//BASE] += 1
-        self.histograms = hist / hist.sum(axis=2,keepdims=True)
+                categories = tuple(rank(row, rules) // BASE for row in rows)
+                for j, category in enumerate(categories):
+                    hist[k, j, category] += 1
+                if triples is not None:
+                    triples[(k, *categories)] += 1
+        histograms = hist / hist.sum(axis=2, keepdims=True)
+        joint_histograms = None
+        if triples is not None:
+            front, middle, back = histograms.transpose(1, 0, 2)
+            prior = front[:, :, None, None] * middle[:, None, :, None] * back[:, None, None, :]
+            total = max(hands, 0) + joint_prior_strength
+            joint_histograms = triples / total + (joint_prior_strength / total) * prior
+            if np.any(joint_histograms <= 0):
+                raise ValueError('Joint prior strength is too small to retain positive probabilities')
+        self.histograms = histograms
+        self.joint_histograms = joint_histograms
+
+    def category_likelihood(self, categories, *, use_joint=True):
+        """Return likelihoods for a front, middle and back category without updating the profile."""
+        if self.histograms is None:
+            raise ValueError('Calibrate on independent hands before observing summaries')
+        categories = np.asarray(categories)
+        if (categories.shape != (3,) or not np.issubdtype(categories.dtype, np.integer)
+                or np.any((categories < 0) | (categories >= self.histograms.shape[-1]))):
+            raise ValueError('Expected three valid row categories')
+        if use_joint and self.joint_histograms is not None:
+            return self.joint_histograms[(slice(None), *categories)].copy()
+        return np.prod(self.histograms[:, np.arange(3), categories], axis=1)
 
     def mixture(self):
         return dict(zip(self.names, (self.counts/self.counts.sum()).tolist()))
@@ -53,10 +85,14 @@ class OpponentProfiler:
                     likelihood.append(float(np.exp(-np.abs(predicted-strengths).sum()/BASE)))
             likelihood = np.array(likelihood)
         else:
-            if self.histograms is None:
-                raise ValueError('Calibrate on independent hands before observing summaries')
-            likelihood = np.prod(self.histograms[:,np.arange(3),cats],axis=1)
-        posterior = (self.counts/self.counts.sum())*likelihood
+            likelihood = self.category_likelihood(cats)
+        if full_hand is None and self.joint_histograms is not None:
+            active = self.counts > 0
+            log_posterior = np.log(self.counts[active]) + np.log(likelihood[active])
+            posterior = np.zeros_like(self.counts)
+            posterior[active] = np.exp(log_posterior - log_posterior.max())
+        else:
+            posterior = (self.counts/self.counts.sum())*likelihood
         posterior /= posterior.sum()
         self.counts = self.prior + (self.counts-self.prior)*self.forgetting + posterior
         self.observations += 1

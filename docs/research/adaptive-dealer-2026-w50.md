@@ -19,12 +19,11 @@ realized wins relative to the unguarded shortlist (95% interval −0.171 to
 paired score difference. These workloads establish neither a strategy gain
 nor readiness for promotion. [Shortlist handoff](pruning-reliability.md)
 
-Registered execution is still open in [PR #25](https://github.com/simparya/ChinesePoker/pull/25).
-Its recovery-metrics finding is addressed by the current head. The
-[macOS power-loss durability finding](https://github.com/simparya/ChinesePoker/pull/25#discussion_r4813440439)
-remains for that PR, and its Vercel status is failing. No final result was
-verified. The independent evaluator owns existing private registrations and
-must reconcile any prior trial before a new final evaluation.
+Registered execution merged in [PR #25](https://github.com/simparya/ChinesePoker/pull/25)
+after the Monday audit. The durability fix passed mocked macOS sync tests on
+Linux. Native macOS verification is pending. The independent evaluator owns
+existing private registrations and must reconcile any prior trial before a new
+final evaluation.
 
 ## Monday baseline
 
@@ -117,6 +116,42 @@ They leave general policy improvement unresolved.
 The two diagnostic runs took 26.84 s and 26.59 s and peaked at approximately
 168–169 MiB RSS in the same Python and dependency environment as Monday.
 Timing includes probe generation and scoring.
+
+## Wednesday opponent calibration
+
+The current profiler multiplies independent front, middle and back category
+likelihoods. The experimental fit counts joint triples and shrinks their
+frequencies toward that same marginal product. With 48 calibration hands and
+20 prior pseudo-hands per policy, the joint model weights the empirical
+distribution at about 71% and the marginal product at 29%.
+An unseen triple receives positive probability through the product.
+Both methods score the same coarse observations. They start from uniform
+label priors over random, greedy, balanced, front and middle policies.
+
+```sh
+python -m evaluation.opponent_calibration --calibration-hands 48 --validation-hands 48 --joint-prior-strength 20 --seed 9182 --output w50-wednesday-calibration-9182.json
+python -m evaluation.opponent_calibration --calibration-hands 48 --validation-hands 48 --joint-prior-strength 20 --seed 82001 --output w50-wednesday-calibration-82001.json
+```
+
+The study uses the configured rules and policy implementations at the
+`da8f8155ee74b52cf1b7ca0a22ad8bb3993c1e84` baseline. Each seed generated 48
+calibration hands and 48 separate validation hands. Each of the five labels
+played the same hand. Paired 95% intervals use one mean difference per
+validation hand. Lower log loss and multiclass Brier scores are better.
+
+| Development seed | Log loss, marginal → joint | Joint − marginal and 95% interval | Brier, marginal → joint | Joint − marginal and 95% interval |
+| --- | ---: | --- | ---: | --- |
+| 9182 | 0.918 → 0.942 | +0.024 [−0.051, +0.099] | 0.494 → 0.473 | −0.021 [−0.047, +0.005] |
+| 82001 | 0.781 → 0.803 | +0.022 [−0.038, +0.083] | 0.437 → 0.438 | +0.001 [−0.028, +0.030] |
+
+The joint fit improved middle-focused log loss on both seeds and raised
+front-focused log loss on both. Overall log loss rose in each run. Every
+interval included zero. The experiment supports keeping the marginal profiler
+as the default and gives little basis to integrate this joint fit into dealer
+decisions at the tested setting.
+
+Each run took about 4.7–4.8 s, including 2.4 s for the combined fit, and peaked
+at about 112 MiB RSS in Monday's Python and dependency environment.
 
 ## Weekly checkpoints
 
