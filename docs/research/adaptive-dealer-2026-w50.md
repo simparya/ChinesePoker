@@ -153,6 +153,47 @@ decisions at the tested setting.
 Each run took about 4.7–4.8 s, including 2.4 s for the combined fit, and peaked
 at about 112 MiB RSS in Monday's Python and dependency environment.
 
+## Thursday stratified opponent sampling
+
+Monday's selection changed when the opponent simulations changed. Wednesday's
+joint profiler raised average log loss on both development seeds. Thursday's
+research challenger addresses one source of sampling variation by stratifying
+the policy assignments used by full legal-set search.
+
+```sh
+python -m evaluation.stratified_sampling --deals 12 --budget 8 --seed 9182 --output w50-thursday-stratified-9182.json
+python -m evaluation.stratified_sampling --deals 12 --budget 8 --seed 82001 --output w50-thursday-stratified-82001.json
+```
+
+The independent-draw baseline samples one policy per opponent seat. The
+challenger uses one random offset to allocate counts near the intended
+mixture, then shuffles those assignments across the simulated seats.
+At eight tables with three seats each, the five equally weighted policies
+have a target of 4.8 seats apiece. Stratification gives each policy four or
+five seats and preserves the expected mix over draws.
+
+Both arms use the champion optimizer and configured rules from
+`20e03d1d60cabd8af7c4f502a1ade2552b45f0a8`. Each seed ran 12 deals with eight
+hypothetical tables per arm. Both arms use identical hypothetical physical
+cards and per-seat RNG seeds. The layouts are fixed before both are scored
+against the same realized reference, row-focused and Monte Carlo opponents.
+The realized interval averages the populations within each independent deal.
+
+| Development seed | Mean absolute policy-count error, baseline → stratified | Realized row wins, baseline → stratified | Paired 95% interval for the row-win difference |
+| --- | ---: | ---: | --- |
+| 9182 | 1.627 → 0.320 | 5.833 → 5.861 | +0.028 [−0.033, +0.089] |
+| 82001 | 1.687 → 0.320 | 5.583 → 5.611 | +0.028 [−0.371, +0.426] |
+
+The candidate changed five and six layouts on the two seeds. Both intervals
+included zero. On seed 82001, deal 11, the stratified layout lost two middle
+comparisons against the row-focused population. Its dealer hand contained
+two extra copies of identical faces. This is a concrete downside case for
+Friday's stress test.
+
+The two runs took about 13.6–13.8 s and peaked at approximately 159 MiB RSS
+in Monday's Python and dependency environment. These are measurements of
+the paired diagnostic.
+
 ## Weekly checkpoints
 
 | Day | Deliverable |
