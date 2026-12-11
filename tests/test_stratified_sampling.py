@@ -97,3 +97,63 @@ def test_development_comparison_repeats_and_pairs_realized_scores_by_deal():
                     assert sum(rows) == row[arm]['realized_rows_won'][population]
                 del row[arm]['optimizer_seconds']
     assert reports[0] == reports[1]
+
+
+def test_shifted_populations_preserve_layout_choices_and_original_realized_scores():
+    options = dict(deals=2, budget=2, seed=82001)
+    baseline = stratified_sampling.compare_stratified_sampling(**options)
+    stress = stratified_sampling.compare_stratified_sampling(**options, stress=True)
+
+    assert stress['populations'] == baseline['populations'] + ['all_front', 'all_middle']
+    assert stress['opponent_policies']['all_front'] == ['front'] * 3
+    assert stress['opponent_policies']['all_middle'] == ['middle'] * 3
+    assert stress['stress']['deal_draws'] == 2
+    for arm in stratified_sampling.ARMS:
+        latency = stress['stress']['optimizer_latency_seconds'][arm]
+        assert 0 <= latency['median'] <= latency['p95']
+    for original, extended in zip(baseline['comparisons'], stress['comparisons'], strict=True):
+        assert original['policy_counts'] == extended['policy_counts']
+        for arm in stratified_sampling.ARMS:
+            assert original[arm]['partition_id'] == extended[arm]['partition_id']
+            assert original[arm]['realized_rows_won'].items() <= extended[arm]['realized_rows_won'].items()
+    paired = stress['summary']['realized_stratified_minus_iid']
+    assert paired['overall']['n'] == 2
+    assert paired['by_population']['all_middle']['n'] == 2
+
+
+def test_duplicate_heavy_filter_keeps_legal_deals_and_counts_rejections(monkeypatch):
+    dealt = []
+    sampled = []
+    real_samples = stratified_sampling.paired_opponent_samples
+
+    def record_table(rng, dealer=None):
+        table = deal(rng, dealer)
+        if dealer is None:
+            assert len({card for hand in table for card in hand}) == 52
+            dealt.append(table[0])
+        return table
+
+    def record_samples(dealer, *args):
+        sampled.append(dealer)
+        return real_samples(dealer, *args)
+
+    monkeypatch.setattr(stratified_sampling, 'deal', record_table)
+    monkeypatch.setattr(stratified_sampling, 'paired_opponent_samples', record_samples)
+    report = stratified_sampling.compare_stratified_sampling(deals=2, budget=2, seed=9182, duplicate_heavy=True)
+
+    accepted = [hand for hand in dealt if len(hand) - len({card % 52 for card in hand}) >= 2]
+    assert sampled == accepted
+    assert len(sampled) == report['deals'] == 2
+    assert report['stress']['deal_draws'] == len(dealt) > 2
+    assert report['stress']['minimum_extra_face_copies'] == 2
+    groups = report['summary']['realized_stratified_minus_iid']['by_duplicate_group']
+    assert groups['duplicate_heavy']['n'] == 2
+    assert groups['other']['n'] == 0
+
+
+def test_duplicate_heavy_rejection_checks_the_deadline(monkeypatch):
+    clocks = iter([0, 0, 1])
+    monkeypatch.setattr(stratified_sampling, 'monotonic', lambda: next(clocks))
+    monkeypatch.setattr(stratified_sampling, 'deal', lambda rng: [tuple(range(13))])
+    with pytest.raises(TimeoutError, match='runtime budget'):
+        stratified_sampling.compare_stratified_sampling(deals=2, budget=2, max_seconds=1, duplicate_heavy=True)

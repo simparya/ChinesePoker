@@ -194,6 +194,46 @@ The two runs took about 13.6–13.8 s and peaked at approximately 159 MiB RSS
 in Monday's Python and dependency environment. These are measurements of
 the paired diagnostic.
 
+## Friday stress test
+
+`--stress` scores the same selected layouts against two additional opponent
+populations, one with three front-focused opponents and one with three
+middle-focused opponents. Both layouts are fixed before arranging the
+realized opponents. The original populations and hypothetical mixture carry
+over from Thursday. `--duplicate-heavy` draws whole tables until the
+dealer's hand has at least two extra copies of identical faces. The report
+records the number of draws and keeps the targeted cohort separate.
+
+```sh
+python -m evaluation.stratified_sampling --stress --deals 12 --budget 8 --seed 82001 --output w50-friday-natural-82001.json
+python -m evaluation.stratified_sampling --stress --duplicate-heavy --deals 24 --budget 8 --seed 9182 --output w50-friday-duplicate-heavy-9182.json
+```
+
+Both arms use the full-search optimizer at
+`bca77fc9bce77aed2daf96d7010f41e525dfe37a` with Thursday's rules and eight
+hypothetical tables per deal. The natural replay uses Thursday's seed 82001.
+The targeted seed 9182 retains 24 of 174 draws. Each paired interval uses
+one mean per accepted deal across the five populations.
+
+| Cohort | Realized row wins, IID → stratified | Paired difference and 95% interval | All-front difference | All-middle difference |
+| --- | ---: | --- | ---: | ---: |
+| Natural, 12 deals | 5.617 → 5.683 | +0.067 [−0.269, +0.402] | +0.333 | −0.083 |
+| Duplicate-heavy, 24 deals | 6.483 → 6.392 | −0.092 [−0.200, +0.017] | −0.083 | −0.083 |
+
+The natural replay reproduced the two-middle-comparison loss against the
+row-focused population on deal 11. In the targeted cohort, three deals lost
+rows after averaging across populations and zero gained. On deal 21 the
+stratified layout lost all three front comparisons against the all-middle
+population. The targeted cohort describes hands with repeated faces. The
+results support keeping the IID baseline for play and retaining
+stratification as a research candidate.
+
+Optimizer p95 latency was 2.45 ms for IID and 2.35 ms for stratified on
+the natural run, and 2.69 ms and 2.48 ms on the targeted run. These timings
+cover layout optimization on prebuilt samples. Elapsed time and peak RSS
+for the paired process were 13.88 s and 159 MiB for the natural run, and
+26.99 s and 170 MiB for the targeted run, in Monday's environment.
+
 ## Weekly checkpoints
 
 | Day | Deliverable |
