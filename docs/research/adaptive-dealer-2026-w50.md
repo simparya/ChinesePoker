@@ -234,6 +234,38 @@ cover layout optimization on prebuilt samples. Elapsed time and peak RSS
 for the paired process were 13.88 s and 159 MiB for the natural run, and
 26.99 s and 170 MiB for the targeted run, in Monday's environment.
 
+## Saturday reproducibility and handoff decision
+
+The frozen development reference is Friday's
+`d8c375921e3be441ea6d9ba6367e33c6a7fd5d2a`. Run this check from the
+repository root in Monday's environment to compare the current implementation
+with both public stress reports.
+
+```sh
+python -m evaluation.replay_w50
+```
+
+Each JSON line gives the observed and reference SHA-256 digests plus the
+fresh paired estimate. The digest covers the design, draw count, ordered
+deals, policy counts, legal candidate counts, chosen partitions and realized
+scores by population and row. It excludes timing, sampled expectations and
+derived summaries. Compare the estimates separately with Friday's table.
+A digest mismatch on either cohort returns exit code 1. Check dependency
+versions, rules and the Friday replay commands before interpreting any drift.
+
+**Keep the full-search IID champion.** Neither stress interval excludes
+zero, duplicate-heavy results trend downward and Wednesday's joint model
+raised log loss on both seeds. The natural replay reuses Thursday's deals.
+Matching either digest supplies no independent evidence of a gain.
+
+No W50 challenger qualifies for a private handoff. The stratified sampler
+is a development diagnostic outside the registered benchmark's methods.
+Before any future trial, the independent custodian must reconcile the
+previous shortlist trial and preserve its registration, markers and report.
+Its status remains unconfirmed here. A future eligible method needs its own
+reviewed revision, fixed design and fresh preregistration under the existing
+[research protocol](../agent-system/dealer-research.md).
+
 ## Weekly checkpoints
 
 | Day | Deliverable |
