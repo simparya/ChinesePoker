@@ -46,6 +46,7 @@ def test_replay_checks_both_fixed_cohorts_and_fails_on_either_mismatch(monkeypat
     ]
     results = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [item['matches_reference'] for item in results] == [failed != 0, failed != 1]
+    assert all('breakdown' not in item for item in results)
 
 
 def test_replay_rejects_seed_override_before_sampling(monkeypatch):
@@ -56,3 +57,36 @@ def test_replay_rejects_seed_override_before_sampling(monkeypatch):
         replay.main()
     assert exc.value.code == 2
     run.assert_not_called()
+
+
+def test_breakdown_omits_whole_deals_and_preserves_mismatch_exit(monkeypatch, capsys):
+    def deal(number, scores):
+        return {'deal': number, 'iid': {'realized_rows_won': {'a': 4, 'b': 5}},
+                'stratified': {'realized_rows_won': dict(zip('ab', scores, strict=True))}}
+
+    # Paired differences averaged across populations are +2, -1.5 and 0.
+    paired = {'overall': {'mean': 1 / 6}, 'by_row': {'front': {}}, 'by_population': {'a': {}, 'b': {}}}
+    report = {
+        'populations': ['a', 'b'],
+        'comparisons': [deal(1, [7, 6]), deal(2, [3, 3]), deal(3, [3, 6])],
+        'summary': {'realized_stratified_minus_iid': paired,
+                    'realized_mean_rows_won': {'iid': 4.5, 'stratified': 28 / 6}},
+    }
+    monkeypatch.setattr(sys, 'argv', ['replay_w50', '--breakdown'])
+    monkeypatch.setattr(replay, 'compare_stratified_sampling', Mock(return_value=report))
+    monkeypatch.setattr(replay, 'fingerprint', Mock(side_effect=[replay.COHORTS[0][-1], 'drift']))
+    with pytest.raises(SystemExit) as exc:
+        replay.main()
+    assert exc.value.code == 1
+    results = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [item['matches_reference'] for item in results] == [True, False]
+    for item in results:
+        detail = item['breakdown']
+        assert detail['by_row'] == paired['by_row']
+        assert detail['by_population'] == paired['by_population']
+        assert detail['realized_mean_rows_won'] == report['summary']['realized_mean_rows_won']
+        assert detail['leave_one_deal_out'] == [
+            {'omitted_deal': 1, 'mean_stratified_minus_iid': -0.75},
+            {'omitted_deal': 2, 'mean_stratified_minus_iid': 1},
+            {'omitted_deal': 3, 'mean_stratified_minus_iid': 0.25},
+        ]

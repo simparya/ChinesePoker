@@ -30,18 +30,45 @@ COHORTS = (
 )
 
 
+def breakdown(report):
+    """Omit one entire deal at a time, keeping all opponent populations paired."""
+    totals = []
+    for row in report['comparisons']:
+        totals.append(sum(row['stratified']['realized_rows_won'][population]
+                          - row['iid']['realized_rows_won'][population]
+                          for population in report['populations']))
+    total = sum(totals)
+    denominator = (len(totals) - 1) * len(report['populations'])
+    paired = report['summary']['realized_stratified_minus_iid']
+    return {
+        'realized_mean_rows_won': report['summary']['realized_mean_rows_won'],
+        'by_row': paired['by_row'],
+        'by_population': paired['by_population'],
+        'leave_one_deal_out': [
+            {'omitted_deal': row['deal'], 'mean_stratified_minus_iid': (total - delta) / denominator}
+            for row, delta in zip(report['comparisons'], totals, strict=True)
+        ],
+    }
+
+
 def main():
-    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--breakdown', action='store_true',
+                        help='include arm means, row and population deltas and leave-one-deal-out means')
+    args = parser.parse_args()
     matched = True
     for name, seed, deals, targeted, expected in COHORTS:
         report = compare_stratified_sampling(seed=seed, deals=deals, budget=8, stress=True,
                                              duplicate_heavy=targeted)
         actual = fingerprint(report)
-        print(json.dumps({
+        result = {
             'development_cohort': name, 'matches_reference': actual == expected,
             'sha256': actual, 'expected_sha256': expected,
             'paired_stratified_minus_iid': report['summary']['realized_stratified_minus_iid']['overall'],
-        }, allow_nan=False), flush=True)
+        }
+        if args.breakdown:
+            result['breakdown'] = breakdown(report)
+        print(json.dumps(result, allow_nan=False), flush=True)
         matched &= actual == expected
     if not matched:
         raise SystemExit(1)

@@ -266,6 +266,77 @@ Its status remains unconfirmed here. A future eligible method needs its own
 reviewed revision, fixed design and fresh preregistration under the existing
 [research protocol](../agent-system/dealer-research.md).
 
+## Sunday retrospective
+
+**Retain the full-search IID champion.** More accurate opponent counts
+did not establish higher realized wins. Archive the joint estimator and
+stratified sampler as opt-in experiments. Neither qualifies for human
+promotion review this week.
+
+### Development results
+
+Run the fixed stress replay with additional diagnostics.
+
+```sh
+python -m evaluation.replay_w50 --breakdown
+```
+
+The two JSON lines retain Saturday's digest checks. Each adds both arm
+means, paired differences by row and population, and the mean after
+omitting each deal in turn. Positive differences favor stratification.
+Each row contributes up to three wins. Each opponent population contributes
+a score out of nine. The columns show separate Friday cohorts and paired
+95% intervals. The row estimates sum to the overall difference before rounding.
+
+| Comparison | Natural, 12 deals | Duplicate-heavy, 24 deals |
+| --- | ---: | ---: |
+| Front | +0.233 [−0.161, +0.627] | −0.192 [−0.434, +0.050] |
+| Middle | −0.167 [−0.619, +0.286] | +0.017 [−0.018, +0.051] |
+| Back | 0 [0, 0] | +0.083 [−0.038, +0.205] |
+| Reference | 0 [−0.271, +0.271] | −0.083 [−0.296, +0.129] |
+| Row-focused | +0.083 [−0.489, +0.655] | −0.042 [−0.305, +0.222] |
+| Monte Carlo | 0 [−0.469, +0.469] | −0.167 [−0.436, +0.102] |
+| All-front | +0.333 [−0.231, +0.897] | −0.083 [−0.203, +0.036] |
+| All-middle | −0.083 [−0.411, +0.244] | −0.083 [−0.359, +0.193] |
+
+Removing natural deal 8 changes the mean from +0.067 to −0.018.
+Removing deal 11 raises it to +0.182. The duplicate-heavy mean remains
+negative for every single omission (−0.096 to −0.052). These ranges
+describe sensitivity to individual deals. They provide no additional
+independent observations. Friday's shared-process peak RSS also cannot
+establish a per-strategy memory difference.
+
+### Independent evidence and backlog
+
+Independent QA reproduced the public results. No independent held-out
+result is available for W50. The earlier shortlist trial still requires
+custodian reconciliation. Leave its evidence intact.
+
+Next week, test whether spending part of the same scenario budget on
+an independent comparison of two finalist layouts reduces front-row
+losses on duplicate-heavy hands. Compare against full-budget IID on
+fresh public deals, record all nine comparisons and total latency, and
+keep the natural cohort separate. Defer further joint-model tuning
+until calibration improves on separate validation draws.
+
+### Engineering record
+
+[Issue #26](https://github.com/simparya/ChinesePoker/issues/26) tracks
+all seven days, including Sunday's integration PR and final QA evidence.
+Each of the six merged revisions passed its full suite, weekly QA, local
+governance checks and independent review. The GitHub inline review
+comments checked on Sunday showed no CodeRabbit findings for PRs #27–32.
+External approval remains separate.
+
+| Date | Change | PR | Commit | Tests passed |
+| --- | --- | --- | --- | ---: |
+| Dec 7 | Allocation instability | [#27](https://github.com/simparya/ChinesePoker/pull/27) | [ddae5f8](https://github.com/simparya/ChinesePoker/commit/ddae5f84f4a6c807b30744b44a5ea8367148248b) | 421 |
+| Dec 8 | Independent probe | [#28](https://github.com/simparya/ChinesePoker/pull/28) | [723354c](https://github.com/simparya/ChinesePoker/commit/723354c71975515cdf83734d9b369a68f61f72cb) | 425 |
+| Dec 9 | Joint calibration | [#29](https://github.com/simparya/ChinesePoker/pull/29) | [5c560f9](https://github.com/simparya/ChinesePoker/commit/5c560f9f709a9fe53fc71a02e6c758717ec29a38) | 464 |
+| Dec 10 | Stratified sampling | [#30](https://github.com/simparya/ChinesePoker/pull/30) | [3a790ef](https://github.com/simparya/ChinesePoker/commit/3a790ef58c1ef8897d1a1597dad7a538e3e0de36) | 471 |
+| Dec 11 | Stress cohorts | [#31](https://github.com/simparya/ChinesePoker/pull/31) | [d8c3759](https://github.com/simparya/ChinesePoker/commit/d8c375921e3be441ea6d9ba6367e33c6a7fd5d2a) | 474 |
+| Dec 12 | Frozen replay | [#32](https://github.com/simparya/ChinesePoker/pull/32) | [07141f0](https://github.com/simparya/ChinesePoker/commit/07141f070e9fffcdd4998ff3e8a51131e884e8a7) | 479 |
+
 ## Weekly checkpoints
 
 | Day | Deliverable |
