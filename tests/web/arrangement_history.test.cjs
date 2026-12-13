@@ -18,6 +18,8 @@ class Element {
   replaceChildren(...items) { this.children = items; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   scrollIntoView() {}
+  focus() { this.focused = true; }
+  showModal() { this.open = true; }
   click() { if (!this.disabled && this.onclick) return this.onclick(); }
 }
 
@@ -437,4 +439,30 @@ test('round exports from older reveal responses use null for missing explanation
   h.reply(revealed());
   await h.elements.submit.click();
   assert.deepEqual(downloadedRound(roundDownloadLink(h)).rows.map(row => row.explanation), [null, null, null]);
+});
+
+test('instructions and Dealer Lab open without requests or changing a selected card', async () => {
+  const h = harness();
+  await h.deal();
+  h.card(0, 0).click();
+  for (const id of ['guide', 'lab']) {
+    h.elements[id + 'Button'].click();
+    assert.equal(h.elements[id].open, true);
+    assert.equal(h.card(0, 0).attributes['aria-pressed'], 'true');
+  }
+  assert.equal(h.calls.length, 1);
+});
+
+test('the current dealer stays visible while choosing the next level and swapping cards retains focus', async () => {
+  const h = harness();
+  await h.deal();
+  h.elements.difficulty.value = 'Hard';
+  assert.equal(h.elements.activeDealer.textContent, 'Medium dealer');
+  assert.equal(h.elements.levelLabel.textContent, 'Next dealer');
+  h.card(0, 0).click();
+  assert.ok(h.card(0, 0).focused);
+  h.card(1, 1).click();
+  assert.ok(h.card(1, 1).focused);
+  await h.deal({...dealt(), difficulty: 'Hard'});
+  assert.equal(h.elements.activeDealer.textContent, 'Hard dealer');
 });

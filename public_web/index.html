@@ -1,10 +1,288 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Triple-Down Poker · Play the dealer</title><style>
-:root{font-family:Inter,system-ui,sans-serif;color:#f2eee4;background:#102a24}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#244d40,transparent 70%);min-height:100vh}main{max-width:1100px;margin:auto;padding:36px 22px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ffffff26;padding-bottom:22px}.brand{font-size:13px;letter-spacing:3px;color:#dfc58f}h1{font-family:Georgia,serif;font-size:clamp(36px,6vw,64px);font-weight:400;margin:35px 0 12px}p{color:#bfcec7;line-height:1.7}button,select{font:inherit;border-radius:8px;padding:12px 18px;border:1px solid #ffffff40}button{cursor:pointer;background:#e4c68d;color:#172c24;font-weight:650}button:disabled{opacity:.45;cursor:wait}select{background:#173a30;color:white}label{font-size:14px}.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:25px 0}.panel{background:#071c174d;border:1px solid #ffffff20;border-radius:16px;padding:22px;margin:20px 0}h2{font-family:Georgia,serif;font-weight:400}.row{display:flex;gap:9px;flex-wrap:wrap;min-height:120px;margin:15px 0 25px}.card{padding:8px;background:#fffcf3;color:#182b26;border:3px solid transparent;border-radius:8px;width:84px;min-height:110px;text-align:left;box-shadow:0 4px 6px #0003;display:flex;flex-direction:column;justify-content:space-between}.card .face{font-size:23px}.card small{font-size:10px;color:#777}.card.red{color:#b62b40}.card.selected{border-color:#e9b448;transform:translateY(-7px)}.rowtitle{display:flex;justify-content:space-between;color:#cbd9d0;font-size:14px}.muted{font-size:13px;color:#a2bbb0}#status{min-height:28px;color:#f6dba3}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:12px 6px;border-bottom:1px solid #ffffff20;font-size:14px}.result{font-size:30px;color:#e4c68d}details{margin:25px 0}summary{cursor:pointer}footer{font-size:12px;color:#a2bbb0;margin-top:35px}@media(max-width:600px){main{padding:22px 12px}.panel{padding:14px}.card{width:58px;min-height:88px;padding:5px}.card .face{font-size:18px}.row{gap:5px;min-height:88px}td,th{font-size:12px;padding:10px 3px}}
-.rowtitle.order-conflict{color:#ffce80;font-weight:700}.rowtitle.order-conflict+.row{outline:2px solid #ffce80;outline-offset:4px;border-radius:8px}
-.round-download{display:inline-block;color:#f6dba3;margin-top:16px;text-underline-offset:3px}
-</style><main><header><span class="brand">Triple-Down Poker</span><span class="muted">2 decks · Head-to-head · 13 cards each</span></header><h1>Your hand. Your strategy.</h1><p>Take a seat against the AI dealer. Arrange your cards into three rows, then reveal both hands and see who wins.</p><div class="toolbar"><label for="difficulty">Dealer</label><select id="difficulty"><option>Easy</option><option selected>Medium</option><option>Hard</option><option>Expert</option></select><button id="deal">Deal a new round ↗</button></div><div id="status" role="status" aria-live="polite">Choose a difficulty and deal to begin.</div><section id="game" hidden><div class="panel"><h2>Your arrangement</h2><p class="muted" id="instructions">Tap two cards to swap their positions. Undo reverses a change; Reset restores your legal starting arrangement.</p><p class="muted">Row categories describe your cards. Check your arrangement for specific guidance before revealing.</p><div id="validation" role="status" aria-live="polite" aria-atomic="true" hidden></div><div id="rows" role="group" aria-label="Your cards and row categories"></div><div class="toolbar"><button id="undo" disabled>Undo change</button><button id="reset" disabled>Reset arrangement</button><button id="check" disabled>Check arrangement</button><button id="submit">Reveal the table</button></div></div></section><section id="results" hidden></section><details><summary>How to play</summary><p>Build a front row of 3 cards, a middle row of 5, and a back row of 5. Your back must be at least as strong as your middle, and your middle at least as strong as your front. Each row is compared with the dealer’s matching row. The dealer wins ties.</p><p>Two physical decks are used: A and B identify each copy. Identical faces may share a row; five of a kind is forbidden. You face the AI dealer head-to-head across three row comparisons. Win at least two rows to win the round. AI cards stay hidden until you submit.</p><p>Hard uses the saved learned policy. Expert uses the optimizer with four scenario tables, so dealing can take longer. Undo reverses your latest arrangement change, including a reset. Reset restores the arrangement you were dealt. Both controls are available only before revealing. Rounds expire after two hours. Refreshing starts a new session.</p></details><footer>Practice play · No stakes · Powered by the original two-deck game engine</footer></main><script>
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triple Down Poker · Heads-up Chinese poker</title>
+<style>
+:root{color-scheme:dark;--gold:#f3ce86;--ivory:#fff6e3;--line:#f6d79740;--serif:Georgia,'Times New Roman',serif;font:16px/1.5 system-ui,sans-serif;color:var(--ivory);background:#061c19}
+*{box-sizing:border-box}
+body{position:relative;margin:0;min-height:100vh;background:radial-gradient(ellipse at 71% 42%,#19604b 0%,#0c3a30 34%,transparent 69%),linear-gradient(115deg,#061916,#0b3027 56%,#061b19)}
+.grain{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.075}
+header,main,footer{position:relative;width:min(1160px,90%);margin:auto}
+header,nav,.brand,button,.facts,.fact,footer,.actions,.setup,.eyebrow{display:flex;align-items:center}
+header,footer,.facts{justify-content:space-between}
+header{height:85px;border-bottom:1px solid var(--line)}
+.brand{gap:10px;font: bold 25px var(--serif);letter-spacing:-.8px}
+.icon,.brand svg,.fact svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.brand svg,.fact svg{width:36px;height:36px;color:var(--gold)}
+nav{gap:32px}
+button,select{font:inherit;font-weight:600;cursor:pointer;color:inherit;border:1px solid var(--line);background:#092b25;border-radius:10px;padding:12px 20px;min-height:46px}
+button{justify-content:center;gap:10px;transition:background .16s,transform .16s}
+nav button{padding:6px 0;background:none;border:none;font-size:14px;font-weight:500}
+nav svg{color:var(--gold)}
+button:hover:not(:disabled),select:hover:not(:disabled){border-color:var(--gold);color:var(--gold)}
+button:active:not(:disabled){transform:translateY(2px)}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid #ffdf81;outline-offset:4px}
+[hidden]{display:none!important}
+.primary{color:#17221c;background:linear-gradient(#ffdf9c,#e7b965);border-color:#ffdf9c;box-shadow:0 5px 18px #00160e44,inset 0 1px #fff6}
+.primary:hover:not(:disabled){background:#ffe1a0;color:#10281f}
+.hero{display:grid;grid-template-columns:46% 54%;align-items:center;padding:clamp(24px,5vh,64px) 0;min-height:min(680px,68vh)}
+.intro{position:relative;z-index:1}
+.eyebrow,label{font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:2.5px;color:var(--gold);gap:13px}
+.eyebrow:before{content:'';width:38px;height:1px;background:var(--gold)}
+h1,h2,h3,p{margin:0}
+h1{font:normal clamp(58px,7.7vw,100px)/.97 var(--serif);letter-spacing:-.052em;margin:20px 0 22px}
+h1 em{display:flex;align-items:center;color:var(--gold);gap:24px}
+h1 em span{font:24px var(--serif);letter-spacing:.36em}
+.intro p{color:#d3e3db;font-size:18px;max-width:415px;line-height:1.65}
+.setup{align-items:end;gap:14px;margin-top:32px}
+label{display:block;font-size:11px;letter-spacing:1.7px;margin-bottom:9px;color:#dfdfcc}
+select{width:100%;appearance:none;padding-right:45px;background:#06231ecc}
+.choice{position:relative;width:180px}
+.choice svg{position:absolute;right:14px;bottom:18px;pointer-events:none;color:var(--gold)}
+.setup button,.setup select{height:56px}
+.setup button{width:206px;gap:22px}
+.art{width:105%;margin-left:-4%;display:block;overflow:visible}
+#status{color:var(--gold);margin:15px 0}
+#status:empty{display:none}
+.facts{gap:18px;padding:29px 4%;border-block:1px solid var(--line)}
+.fact{gap:18px;flex:1;justify-content:center}
+.fact+.fact{border-left:1px solid var(--line)}
+.fact b{display:block;font:23px var(--serif);margin-bottom:3px;color:var(--ivory)}
+.fact,footer,.muted{font-size:14px;color:#bbd0c5}
+footer{padding:22px 0;font-size:13px}
+footer span{color:var(--gold);letter-spacing:6px}
+dialog,.panel{background:#0a2823;color:var(--ivory);padding:26px;border:1px solid var(--line);border-radius:18px;box-shadow:0 16px 45px #00110c38}
+dialog{width:min(560px,93%);max-height:86dvh}
+dialog::backdrop{background:#010f0dcc}
+dialog button{float:right;padding:8px;border-radius:50%;width:46px}
+h2{font:36px var(--serif);letter-spacing:-1px}
+#activeDealer{font:14px system-ui;letter-spacing:0;color:var(--gold);display:inline-block}
+h3{font-size:16px;margin:20px 0 4px;color:var(--gold)}
+dialog p,.panel p{color:#d5e5db;margin-top:8px}
+a{color:var(--gold);text-underline-offset:4px}
+main:has(#game:not([hidden])) .hero{display:block;min-height:0;padding:18px 0 0}
+main:has(#game:not([hidden])) :is(.art,.welcome,.facts){display:none}
+main:has(#game:not([hidden])) .setup{margin:0}
+#game,.panel{margin-bottom:18px}
+#rows{display:grid;grid-template-columns:180px 1fr;align-items:center;gap:16px;padding:22px 0}
+.rowtitle{font-size:15px;color:#f5d69c;max-width:160px}
+.row{display:flex;gap:8px;justify-content:center}
+.card{display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;padding:0;gap:2px;background:linear-gradient(135deg,#fffdf5,#efe3ca);width:min(18%,92px);aspect-ratio: .8;color:#132625;box-shadow:0 4px 6px #00191355;border:2px solid transparent}
+.card{position:relative}
+.card::before{content:"";position:absolute;inset:3px;border:1px solid #b48c494d;border-radius:4px}
+.card::after{content:attr(data-suit);position:absolute;top:3px;left:7px;font:16px var(--serif)}
+.red{color:#aa2038}
+button.card:hover:not(:disabled){color:#112d24;transform:translateY(-3px)}
+button.card.red:hover:not(:disabled){color:#aa2038}
+.card.selected{outline:3px solid #ffd679;outline-offset:2px;transform:translateY(-6px);background:#ffe5aa}
+.face{font:bold clamp(18px,3vw,34px) var(--serif);letter-spacing:-1px}
+small{font:12px system-ui}
+.actions{flex-wrap:wrap;gap:10px}
+#check{margin-left:auto}
+.order-conflict,#validation{color:#ffce80}
+.order-conflict+.row{outline:2px solid #ffce80;outline-offset:4px;border-radius:8px}
+#results:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#results .panel:first-child{grid-column:1/-1}
+#results .row{margin:10px 0 14px}
+#results .panel{min-width:0}
+main:has(#results:not([hidden])) #game{display:none}
+table{border-collapse:collapse;width:100%;margin:16px 0;text-align:left}
+td,th{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--gold)}
+#results td:last-child{width:48%}
+#results td:first-child{white-space:nowrap}
+#lab table{table-layout:fixed}
+caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
+@media(min-width:761px){
+  main:has(#game:not([hidden])) .intro{display:flex;align-items:end;gap:24px}
+  #game .panel{padding:20px 28px}
+  #rows{max-width:840px;margin:auto}
+  .setup{flex-shrink:0}
+}
+@media(max-width:1100px){.card::after{display:none}}
+@media(max-width:960px){
+  .facts{padding-inline:0}.fact{gap:10px;font-size:12px}.fact b{font-size:19px}
+  .intro p{font-size:16px}.setup button{gap:8px}.setup button,select{padding-inline:12px}
+  .choice{width:144px}.setup button{width:160px}
+  #rows{grid-template-columns:135px 1fr}
+  .actions button{font-size:14px;padding:10px}
+}
+@media(max-width:760px){
+  header{height:66px}.brand{font-size:19px;gap:4px}.brand svg{width:25px}
+  nav{gap:16px}nav button{font-size:13px;gap:5px}nav svg{display:none}
+  .hero{display:flex;min-height:0;flex-direction:column;padding:8px 0 26px;text-align:center}
+  .art{order:-1;width:min(83%,350px);margin:0 auto}
+  .intro{width:100%}.intro p{margin:auto;font-size:15px;max-width:360px}
+  .eyebrow{justify-content:center;font-size:10px}.eyebrow:before{display:none}
+  h1{font-size:clamp(34px,10vw,64px);margin:10px 0 14px}h1 em{display:inline}h1 em span{display:none}
+  .setup{justify-content:center;margin-top:20px;gap:10px;text-align:left}
+  .choice,.setup button{width:min(48%,185px)}.setup button,.setup select{height:50px;font-size:15px}
+  .choice svg{bottom:14px}.facts{gap:0;padding:22px 0}.fact{flex-direction:column;text-align:center}
+  .fact svg{width:28px;height:28px}.fact b{font-size:16px}.fact small{display:none}
+  #rows,#results:not([hidden]){display:block}.rowtitle{max-width:none;font-size:14px}
+  .row{margin:9px 0 14px;gap:6px}.card{aspect-ratio:.72;width:calc((100% - 24px)/5)}
+  .face{font-size:clamp(18px,5vw,27px)}.card small{font-size:10px}
+  .panel{padding:16px 12px}h2{font-size:28px}#rows{padding:15px 0}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}.actions button{width:100%;padding:8px 4px}
+  td,th{font-size:13px;padding:8px 3px;overflow-wrap:anywhere}#results td:last-child{width:36%}
+  td .muted{font-size:12px}footer{font-size:12px}
+}
+@media(max-width:380px){.brand{font-size:17px}nav{gap:9px}nav button{font-size:12px}.setup button{padding:5px}.fact b{font-size:14px}.card small{font-size:9px}}
+</style>
+<body>
+<svg class="grain" aria-hidden="true"><filter id="felt"><feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="3" stitchTiles="stitch"/></filter><rect width="100%" height="100%" filter="url(#felt)"/></svg>
+<header>
+  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="M20 2C15 10 3 14 3 23s12 12 16 4q0 7-6 10h14q-6-3-6-10c4 8 16 5 16-4S25 10 20 2Z"/><path fill="#14352b" d="m20 11 5 9-5 8-5-8z"/></svg>Triple Down</div>
+  <nav>
+    <button id="guideButton"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>How to play</button>
+    <button id="labButton"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h17M9 15v-4m5 4V5m5 10V8"/></svg>Dealer Lab</button>
+  </nav>
+</header>
+<main>
+<section class="hero" aria-label="Round setup">
+  <div class="intro">
+    <div class="welcome">
+      <div class="eyebrow">Heads-up Chinese poker</div>
+      <h1>Triple Down <em>Poker <span aria-hidden="true">♠ ♥ ♦ ♣</span></em></h1>
+      <p>Arrange 13 cards into three hands. Beat the AI dealer in two of the three rows to win.</p>
+    </div>
+    <div class="setup">
+      <div class="choice">
+        <label id="levelLabel" for="difficulty">Dealer level</label>
+        <select id="difficulty"><option>Easy</option><option selected>Medium</option><option>Hard</option><option>Expert</option></select>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </div>
+      <button class="primary" id="deal"><span id="dealLabel">Deal hand</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+<svg class="art" viewBox="0 0 640 560" aria-hidden="true">
+<defs>
+  <linearGradient id="paper" x2="1" y2="1">
+    <stop stop-color="#fffefa"/><stop offset=".56" stop-color="#faf3e1"/><stop offset="1" stop-color="#dfd2b6"/>
+  </linearGradient>
+  <linearGradient id="metal" x2=".8" y2="1">
+    <stop stop-color="#af7434"/><stop offset=".25" stop-color="#ffdf88"/><stop offset=".6" stop-color="#b17c36"/><stop offset="1" stop-color="#ffe3a0"/>
+  </linearGradient>
+  <filter id="shade" x="-60%" y="-60%" width="220%" height="240%">
+    <feDropShadow dx="0" dy="14" stdDeviation="13" flood-opacity=".52"/>
+  </filter>
+  <path id="spade" d="M0-86C-24-49-84-23-84 19C-84 73-24 82-6 39Q-9 76-37 86H37Q9 76 6 39C24 82 84 73 84 19C84-23 24-49 0-86Z"/>
+  <path id="heart" d="M0 81C-22 47-82 17-82-29C-82-85-19-91 0-50C19-91 82-85 82-29C82 17 22 47 0 81Z"/>
+  <path id="club" d="M-5 39Q-8 76-34 84H34Q8 76 5 39C29 92 103 50 77 4Q64-19 32-12C68-54 32-86 0-86S-68-54-32-12Q-64-19-77 4C-103 50-29 92-5 39Z"/>
+  <g id="stock">
+    <rect x="-118" y="-176" width="236" height="356" rx="17" fill="#b7a887"/>
+    <rect x="-118" y="-178" width="236" height="354" rx="17" fill="url(#paper)" stroke="#fffdf3"/>
+    <rect x="-109" y="-169" width="218" height="336" rx="11" fill="none" stroke="#b99151" opacity=".72"/>
+  </g>
+  <g id="ace" font-family="Georgia,serif" font-size="43" text-anchor="middle"><text x="-85" y="-125">A</text><text x="-85" y="-125" transform="rotate(180)">A</text></g>
+  <g id="spadeCorner">
+    <use href="#spade" transform="translate(-85 -105) scale(.16)"/>
+    <path d="M-100-78V121Q-100 154-68 154H42M-54-157H36" fill="none" stroke="#bd9451"/>
+    <path d="M-100-88l3 6-3 6-3-6zM-68-157l6-3 6 3-6 3z" fill="#bd9451"/>
+    <path d="M-94 113q4 34 45 33q-21-4-22-15q-12 4-23-18" fill="url(#metal)"/>
+  </g>
+  <g id="leaf" fill="none" stroke="#f0ca79" stroke-width="1.6">
+    <path d="M-8-61C-29-29-84-5-61 32C-53 46-33 49-25 36C-12 14-45 6-44 27Q-42 36-35 29"/>
+    <path d="M-16-35Q-66 3-53 26Q-52 0-23 9M-55 46Q-36 61-14 36M-8-27L-25-6L-9 20"/>
+    <path d="M-51 11Q-46-4-30-12Q-32 1-51 11" fill="#edc477"/>
+  </g>
+  <g id="chip">
+    <circle r="67" cy="10" fill="#111b19"/><circle r="64" cy="7" fill="none" stroke="#bda274" stroke-dasharray="18 32.265" stroke-width="7"/>
+    <circle r="67" fill="currentColor" stroke="#0b1918" stroke-width="2"/>
+    <circle r="58" stroke="#f5e6c3" fill="none" stroke-width="17" stroke-dasharray="16 29.553"/>
+    <circle r="48" stroke="#c99954" fill="none" stroke-width="3"/>
+    <circle r="40" stroke="#f7d88e" fill="none" stroke-width="2" stroke-dasharray="2 5.854"/>
+    <circle r="34" stroke="#e5bf75" fill="none"/>
+    <use href="#spade" transform="scale(.28)" fill="url(#metal)"/>
+  </g>
+  <g id="stack">
+    <use href="#chip" y="42"/><use href="#chip" y="28"/><use href="#chip" y="14"/><use href="#chip"/>
+  </g>
+  <path id="spark" d="M0-20Q2-2 14 0Q2 2 0 20Q-2 2-14 0Q-2-2 0-20" fill="#ffe2a1"/>
+</defs>
+<g fill="none" stroke="#e4bc79" opacity=".36">
+  <circle cx="323" cy="274" r="244"/><circle cx="323" cy="274" r="252" stroke-dasharray="1 7" stroke-width="3"/>
+  <circle cx="323" cy="274" r="261" stroke-dasharray="82 36 4 44 220 100"/>
+</g>
+<g filter="url(#shade)" transform="translate(222 273) rotate(-27)" fill="#182725">
+  <use href="#stock"/><use href="#ace"/><use href="#club" transform="translate(-85 -105) scale(.16)"/><use href="#club"/>
+</g>
+<g filter="url(#shade)" transform="translate(319 238) rotate(-7)" fill="#b12632">
+  <use href="#stock"/><use href="#ace"/><use href="#heart" transform="translate(-85 -105) scale(.16)"/><use href="#heart"/>
+</g>
+<g filter="url(#shade)" transform="translate(422 268) rotate(14)" fill="#112522">
+  <use href="#stock"/><use href="#ace"/><use href="#spadeCorner"/><use href="#spadeCorner" transform="rotate(180)"/>
+  <use href="#spade" stroke="url(#metal)" stroke-width="3"/>
+  <use href="#leaf"/><use href="#leaf" transform="scale(-1 1)"/>
+  <path d="M0-56L6-34L0-13L-6-34ZM0-4L9 14L0 31L-9 14ZM0 46L7 75H-7Z" fill="url(#metal)"/>
+  <use href="#spark" transform="translate(0 -115) scale(.68)"/><use href="#spark" transform="translate(0 114) scale(.68)"/>
+</g>
+<g filter="url(#shade)">
+  <use href="#stack" transform="translate(188 410) rotate(-9) scale(1 .69)" color="#952936"/>
+  <use href="#stack" transform="translate(188 373) rotate(-9) scale(1 .69)" color="#ae3034"/>
+  <use href="#stack" transform="translate(277 452) rotate(6) scale(1 .67)" color="#173c38"/>
+  <use href="#chip" transform="translate(477 460) rotate(-26) scale(.96 .63)" color="#a82931"/>
+</g>
+<use href="#spark" x="117" y="91"/><use href="#spark" x="569" y="349"/>
+<use href="#spark" transform="translate(542 86) scale(.6)"/><use href="#spark" transform="translate(80 420) scale(.52)"/>
+</svg>
+</section>
+<div class="facts">
+  <div class="fact"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="13" y="6" width="19" height="27" rx="3"/><path d="M9 28H7L2 6l18-4 1 2M22 13l5 6-5 6-5-6Z"/></svg><div><b>Two decks</b><small>104 physical cards</small></div></div>
+  <div class="fact"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="4" width="19" height="6" rx="2"/><rect x="2" y="15" width="32" height="6" rx="2"/><rect x="2" y="26" width="32" height="6" rx="2"/></svg><div><b>Three rows</b><small>3 front · 5 middle · 5 back</small></div></div>
+  <div class="fact"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M9 4h18q0 19-9 19T9 4ZM9 7H3q0 12 9 11M27 7h6q0 12-9 11M18 23v6m-7 3h14l-3-3h-8Z"/></svg><div><b>Best of three</b><small>Dealer wins tied rows</small></div></div>
+</div>
+<section id="game" hidden>
+  <div class="panel">
+    <h2>Your arrangement <span id="activeDealer" class="muted"></span></h2>
+    <p class="muted" id="instructions"></p>
+    <p class="muted">Row strength must follow Back ≥ Middle ≥ Front.</p>
+    <div id="validation" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+    <div id="rows" role="group" aria-label="Your cards and row categories"></div>
+    <div class="actions">
+      <button id="undo" disabled>Undo</button><button id="reset" disabled>Reset</button>
+      <button id="check" disabled>Check layout</button><button class="primary" id="submit">Reveal hands</button>
+    </div>
+  </div>
+</section>
+<section id="results" hidden></section>
+</main>
+<footer>Practice only · No stakes<span aria-hidden="true">♠ ♥ ♦ ♣</span></footer>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <form method="dialog"><button aria-label="Close instructions">✕</button></form>
+  <h2 id="guideTitle">How to play</h2>
+  <h3>1. Arrange your cards</h3>
+  <p>Each side gets 13 cards. Tap two cards to swap them. Undo reverses your last change, including a reset. Reset restores your starting layout.</p>
+  <p>Front takes three cards and counts only high card, pair or trips. Middle and back take five each. Make the back your strongest row and the front your weakest. Equal strength is allowed.</p>
+  <h3>2. Check your layout</h3>
+  <p>Row labels update as you swap. Check layout flags conflicts without showing the dealer’s cards. Copies A and B can share a row. Five of a kind is forbidden at this table.</p>
+  <h3>3. Reveal both hands</h3>
+  <p>Win at least two matching rows to win the round. The dealer wins ties. Review each explanation or download the completed round as JSON.</p>
+  <p>Rounds expire after two hours. Refreshing clears the current hand.</p>
+</dialog>
+<dialog id="lab" aria-labelledby="labTitle">
+  <form method="dialog"><button aria-label="Close dealer lab">✕</button></form>
+  <h2 id="labTitle">Dealer Lab</h2>
+  <h3>Choose your opponent</h3>
+  <p><b>Easy</b> picks a random legal layout. <b>Medium</b> uses a balanced strategy. <b>Hard</b> uses a trained decision tree. <b>Expert</b> evaluates legal layouts against four simulated tables and may take longer to deal.</p>
+  <h3>Research update · December 7–13, 2026</h3>
+  <p>In a separate four-player experiment, the dealer faced three opponents across nine row comparisons. We tested whether controlling the mix of simulated opponents improves the dealer’s choices.</p>
+  <table>
+    <caption>Average dealer wins out of nine</caption>
+    <thead><tr><th>Deals</th><th>Independent draws</th><th>Stratified draws</th></tr></thead>
+    <tbody><tr><td>12 natural</td><td>5.617</td><td>5.683</td></tr><tr><td>24 duplicate-heavy</td><td>6.483</td><td>6.392</td></tr></tbody>
+  </table>
+  <p>Both 95% intervals for the difference included zero. Removing one natural deal reversed the small gain. We kept the original dealer. These development results do not predict your odds in this three-row game.</p>
+  <p><a href="https://github.com/simparya/ChinesePoker/issues/26" target="_blank" rel="noopener">Read the research log ↗</a></p>
+</dialog>
+<script>
 const $=id=>document.getElementById(id);let rows=[],initialRows=[],history=[],roundRules=null,token='',picked=null,revealed=false,busy=false;const suits={c:'♣',d:'♦',h:'♥',s:'♠'},names=['Front','Middle','Back'];
-function card(c,click){const b=document.createElement(click?'button':'div');b.className='card'+('dh'.includes(c.label[1])?' red':'');const [face,copy]=c.label.split('-');b.innerHTML=`<span class="face">${face[0]==='T'?'10':face[0]}${suits[face[1]]}</span><small>Copy ${copy}</small>`;b.setAttribute('aria-label',c.label);if(click)b.onclick=click;return b}
+$('guideButton').onclick=()=>$('guide').showModal();
+$('labButton').onclick=()=>$('lab').showModal();
+function card(c,click){const b=document.createElement(click?'button':'div');b.className='card'+('dh'.includes(c.label[1])?' red':'');const [face,copy]=c.label.split('-');b.innerHTML=`<span class="face">${face[0]==='T'?'10':face[0]}${suits[face[1]]}</span><small>Copy ${copy}</small>`;b.setAttribute('aria-label',c.label);b.setAttribute('data-suit',suits[face[1]]);if(click)b.onclick=click;return b}
 // Classify only the player's visible physical cards, using this round's public rules.
 function rowCategory(row,rules){
   if(!rules)return 'category unavailable';
@@ -40,7 +318,7 @@ function setOrderRows(indexes) {
     if (labels[index * 2]) labelRow(labels[index * 2], index, row);
   });
 }
-function render(){ $('rows').replaceChildren();rows.forEach((r,i)=>{const title=document.createElement('div');labelRow(title,i,r);$('rows').append(title);const box=document.createElement('div');box.className='row';r.forEach((c,j)=>{const b=card(c,!revealed?()=>{if(busy||revealed)return;if(picked){const [a,k]=picked;if(a!==i||k!==j){remember();[rows[a][k],rows[i][j]]=[rows[i][j],rows[a][k]]}picked=null}else picked=[i,j];render()}:null);if(picked&&picked[0]===i&&picked[1]===j){b.classList.add('selected');b.setAttribute('aria-pressed','true')}box.append(b)});$('rows').append(box)});updateControls()}
+function render(){ $('rows').replaceChildren();rows.forEach((r,i)=>{const title=document.createElement('div');labelRow(title,i,r);$('rows').append(title);const box=document.createElement('div');box.className='row';r.forEach((c,j)=>{const b=card(c,!revealed?()=>{if(busy||revealed)return;if(picked){const [a,k]=picked;if(a!==i||k!==j){remember();[rows[a][k],rows[i][j]]=[rows[i][j],rows[a][k]]}picked=null}else picked=[i,j];render();$('rows').children[i*2+1].children[j].focus({preventScroll:true})}:null);if(picked&&picked[0]===i&&picked[1]===j){b.classList.add('selected');b.setAttribute('aria-pressed','true')}box.append(b)});$('rows').append(box)});updateControls()}
 async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let d;try{d=await r.json()}catch{throw Error('The server could not finish this round. Please try again.')}if(!r.ok){
   const error=Error(d.error||'The game is temporarily unavailable. Try again.');
   if(Array.isArray(d.issues))error.validation=d;
@@ -82,7 +360,7 @@ $('check').onclick=async()=>{
   catch(e){$('status').textContent=e.message}
   finally{lock(false)}
 };
-$('deal').onclick=async()=>{if(token&&!revealed&&!confirm('Leave this arrangement and deal a new round?'))return;lock(true);$('status').textContent='Dealing and arranging the AI hands…';try{const d=await api('/api/new',{difficulty:$('difficulty').value});clearValidation();rows=d.rows;roundRules=d.rules||null;initialRows=snapshot(rows);history=[];token=d.token;picked=null;revealed=false;$('game').hidden=false;$('results').hidden=true;$('results').replaceChildren();$('submit').hidden=false;$('instructions').textContent='Tap two cards to swap their positions. Undo reverses a change; Reset restores your legal starting arrangement.';render();$('status').textContent=`${d.difficulty} dealer · Your cards are ready.`}catch(e){$('status').textContent=e.message}finally{lock(false)}};
+$('deal').onclick=async()=>{if(token&&!revealed&&!confirm('Leave this arrangement and deal a new round?'))return;lock(true);$('status').textContent='Dealing and arranging the AI hands…';try{const d=await api('/api/new',{difficulty:$('difficulty').value});clearValidation();$('activeDealer').textContent=d.difficulty+' dealer';rows=d.rows;roundRules=d.rules||null;initialRows=snapshot(rows);history=[];token=d.token;picked=null;revealed=false;$('game').hidden=false;$('dealLabel').textContent='New hand';$('levelLabel').textContent='Next dealer';$('results').hidden=true;$('results').replaceChildren();$('submit').hidden=false;$('instructions').textContent='Tap two cards to swap. Undo a change or reset to your starting hand.';render();$('status').textContent=`${d.difficulty} dealer · Your cards are ready.`}catch(e){$('status').textContent=e.message}finally{lock(false)}};
 function resultRows(result) {
   const body = document.createElement('tbody');
   names.forEach((name, index) => {
@@ -136,4 +414,4 @@ function roundDownload(result, rules) {
   return link;
 }
 $('submit').onclick=async()=>{lock(true);clearValidation();$('status').textContent='Checking your arrangement…';try{const d=await api('/api/submit',{token,rows:rows.map(r=>r.map(c=>c.id))});revealed=true;picked=null;clearValidation();render();$('submit').hidden=true;$('instructions').textContent='Round complete. Deal again to try a different hand.';$('status').textContent='Both hands revealed.';const result=$('results');result.replaceChildren();result.hidden=false;const panel=document.createElement('div');panel.className='panel';const won=d.score.comparisons[0].filter(v=>!v).length;panel.innerHTML=`<h2>${won >= 2 ? "You win the round" : "Dealer wins the round"}</h2><p class="result">You won ${won} of 3 rows</p><p>Dealer won ${d.score.dealer_wins} of 3 rows.</p>`;const table=document.createElement('table');table.innerHTML='<thead><tr><th>Row</th><th>Dealer</th><th>You</th><th>Result</th></tr></thead>';table.append(resultRows(d));panel.append(table,roundDownload(d,roundRules));result.append(panel);d.players.forEach(p=>{const box=document.createElement('div');box.className='panel';const h=document.createElement('h2');h.textContent=p.name;box.append(h);p.rows.forEach((r,i)=>{const t=document.createElement('div');t.className='muted';t.textContent=`${names[i]} · ${p.categories[i]}`;box.append(t);const row=document.createElement('div');row.className='row';r.forEach(c=>row.append(card(c)));box.append(row)});result.append(box)});result.scrollIntoView({behavior:'smooth'})}catch(e){if(e.validation)showValidation(e.validation);$('status').textContent=e.message}finally{lock(false)}};
-</script></html>
+</script></body></html>
