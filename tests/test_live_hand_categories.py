@@ -8,17 +8,17 @@ import shutil
 import subprocess  # nosec B404
 
 import pytest
+from public_page import public_page
 from game.cards import parse
 from game.hand_ranking import Rules, category, rank
 
 
 CLASSIFY = r'''
 const fs = require('node:fs'), vm = require('node:vm');
-const page = fs.readFileSync('public_web/index.html', 'utf8');
+const {script, cases} = JSON.parse(fs.readFileSync(0, 'utf8'));
 const context = vm.createContext({document: {getElementById: () => ({})}});
-vm.runInContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], context);
+vm.runInContext(script, context);
 const classify = vm.runInContext('rowCategory', context);
-const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
 process.stdout.write(JSON.stringify(cases.map(c => classify(c.cards.map(id => ({id})), c.rules))));
 '''
 
@@ -52,7 +52,7 @@ def test_live_categories_match_engine_across_two_decks_and_rule_variants():
     assert set(expected) == {'high card', 'pair', 'two pair', 'trips', 'straight', 'flush',
                              'full house', 'quads', 'straight flush', 'five of a kind', 'forbidden'}
     result = subprocess.run(  # nosec B603
-        [node, '-e', CLASSIFY], input=json.dumps(cases), capture_output=True, text=True,
+        [node, '-e', CLASSIFY], input=json.dumps({'script': public_page()['script'], 'cases': cases}), capture_output=True, text=True,
         cwd=Path(__file__).resolve().parents[1], timeout=30, check=False,
     )
     assert result.returncode == 0, result.stderr

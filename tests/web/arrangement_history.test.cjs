@@ -1,11 +1,18 @@
 'use strict';
 // Run the shipped page's real handlers without a browser, network or packages.
-const {test} = require('node:test');
+const {before, test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
+const {promisify} = require('node:util');
+const {execFile} = require('node:child_process');
 const path = require('node:path');
 const vm = require('node:vm');
-const page = fs.readFileSync(path.join(__dirname, '../../public_web/index.html'), 'utf8');
+let page;
+before(async () => {
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const {stdout} = await promisify(execFile)(python,
+    ['-I', path.join(__dirname, '../public_page.py')], {encoding: 'utf8', timeout: 10000});
+  page = JSON.parse(stdout);
+});
 
 class Element {
   constructor(tag = 'div') {
@@ -31,12 +38,8 @@ function dealt(offset = 0) {
 }
 
 function harness() {
-  const elements = Object.fromEntries([...page.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(match => {
-    const element = new Element();
-    element.disabled = /\bdisabled\b/.test(match[0]);
-    element.hidden = /\bhidden\b/.test(match[0]);
-    return [match[1], element];
-  }));
+  const elements = Object.fromEntries(Object.entries(page.controls).map(([id, state]) =>
+    [id, Object.assign(new Element(), state)]));
   assert.ok(elements.undo, 'Undo control must exist in the shipped page');
   assert.ok(elements.reset, 'Reset control must exist in the shipped page');
   const queue = [], calls = [];
@@ -55,8 +58,7 @@ function harness() {
     },
     console,
   });
-  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
-  vm.runInContext(script, context, {filename: 'public_web/index.html'});
+  vm.runInContext(page.script, context, {filename: 'public_web/index.html'});
   const reply = (data, ok = true) => queue.push({ok, json: async () => data});
   return {
     elements, calls, reply, queue,

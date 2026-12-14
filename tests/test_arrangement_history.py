@@ -18,3 +18,30 @@ def test_public_arrangement_history():
         cwd=root, capture_output=True, text=True, timeout=30, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_page_parser_ignores_comments_and_reads_real_attributes():
+    from public_page import parse_page
+
+    fixture = parse_page("""
+        <!-- <script>ignored()</script> -->
+        <button data-id="other" title="hidden > disabled" id='deal'></button>
+        <button hidden id='undo' disabled></button>
+        <SCRIPT type="text/javascript">if (a < b) play();</SCRIPT>
+    """)
+    assert fixture['script'] == 'if (a < b) play();'
+    assert fixture['controls'] == {
+        'deal': {'hidden': False, 'disabled': False},
+        'undo': {'hidden': True, 'disabled': True},
+    }
+
+
+@pytest.mark.parametrize('markup', [
+    '', '<script>unfinished()', '<script src="other.js"></script>',
+    '<script>first()</script><script>second()</script>',
+])
+def test_page_parser_requires_one_complete_inline_script(markup):
+    from public_page import parse_page
+
+    with pytest.raises(ValueError):
+        parse_page(markup)
