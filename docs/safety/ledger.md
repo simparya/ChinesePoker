@@ -70,14 +70,27 @@ valid inputs. Match the actual observations and policy stream when changing
 randomness boundaries. Report separate end-to-end costs and paired intervals
 before setting operational limits.
 
-Run the following from the repository root with Python on the baseline
-revision. Repeat on the guarded path at Day 7 using the same referee cases.
-The script is a fixed development measurement with no live timeout.
+Save the example outside the checkout as `measure.py`. From the repository
+root on the pinned baseline revision, run
+`python - baseline.json < /path/to/measure.py` in Bash. Preserve the JSON
+outside the checkout. On Day 7 adapt the decision call to the guarded path
+and run `python - guarded.json --baseline /path/to/baseline.json < /path/to/measure.py`.
+Use fresh output paths. This fixed development measurement has no live timeout.
+
+Each file records the 32 deals in generation order with one score per
+population in the listed column order. The case digest covers the full
+ordered observations and realized tables, rules and population order.
+The Day 1 replay produced case digest
+`ce59753fdfb0480e20d700a6980a7e142f005168874ff735059c304516121603`.
+Only pair matching cases. Average guarded minus baseline scores across
+populations within each deal before computing the 95% interval.
 
 ```python
+import argparse
 import hashlib
 import json
 import time
+from pathlib import Path
 import numpy as np
 from agents.orchestrator import Orchestrator
 from evaluation.metrics import interval
@@ -85,8 +98,26 @@ from evaluation.research import POPULATIONS, cases, experiment_environment
 from game.hand_ranking import load_rules, rank
 from game.scoring import score_table
 
+parser = argparse.ArgumentParser()
+parser.add_argument('output', type=Path)
+parser.add_argument('--baseline', type=Path)
+args = parser.parse_args()
 rules = load_rules()
 observations, tables = cases(rules, 32, 4, 9182, lambda: None)
+columns = list(POPULATIONS)
+payload = json.dumps([rules.metadata(), columns, observations, tables],
+                     sort_keys=True, separators=(',', ':'), allow_nan=False)
+digest = hashlib.sha256(payload.encode()).hexdigest()
+print('case digest', digest)
+if args.baseline:
+    baseline = json.loads(args.baseline.read_text(encoding='utf-8'))
+    if (baseline['run'] != 'baseline' or baseline['case_digest'] != digest
+            or baseline['populations'] != columns):
+        raise ValueError('Baseline run or cases do not match')
+    prior = baseline['scores']
+    if (len(prior) != len(tables) or any(len(row) != len(columns) for row in prior)
+            or any(type(x) is not int or not 0 <= x <= 9 for row in prior for x in row)):
+        raise ValueError('Invalid baseline scores')
 agent = Orchestrator(rules)
 times, expected, scores, ids = [], [], [], []
 for (hand, sample, seed), (hands, populations) in zip(observations, tables, strict=True):
@@ -102,8 +133,15 @@ for (hand, sample, seed), (hands, populations) in zip(observations, tables, stri
     expected.append(direct)
     ids.append(int(d.partition_id))
     scores.append([score_table(hands, [d.layout, *populations[k]], rules)['dealer_wins']
-                   for k in POPULATIONS])
+                   for k in columns])
+record = {'run': 'guarded' if args.baseline else 'baseline', 'case_digest': digest,
+          'populations': columns, 'scores': scores}
+with args.output.open('x', encoding='utf-8') as stream:
+    json.dump(record, stream, allow_nan=False)
 scores = np.array(scores)
+if args.baseline:
+    differences = (scores - prior).mean(axis=1)
+    print('paired guarded minus baseline', differences.tolist(), interval(differences))
 print(experiment_environment(), rules.metadata())
 print('partition digest', hashlib.sha256(json.dumps(ids).encode()).hexdigest())
 print('expected', interval(expected), 'realized', interval(scores.mean(axis=1)))
