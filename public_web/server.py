@@ -8,6 +8,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
 from game.hand_ranking import BASE, load_rules, rank, category
+from game.inputs import validate_deal, validate_difficulty, validate_state
+from agents.policy_artifact import load_policy
 from game.layout import valid, enumerate_layouts, layout_feedback
 from agents.opponent_simulator import arrange
 from agents.rule_distiller import choose
@@ -37,49 +39,83 @@ def home():
 def health():
     return jsonify(ok=True)
 
+def request_data():
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError('Duplicate request field')
+        return fields
+
+    if not request.is_json:
+        return None
+    try:
+        data = json.loads(request.get_data(), object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 @app.post('/api/new')
 def new():
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data, dict):
-        return jsonify(error='Expected a JSON object.'), 400
+    data = request_data()
+    if data is None or set(data) - {'difficulty'}:
+        return jsonify(error='Expected a JSON object with an optional difficulty.'), 400
     difficulty = data.get('difficulty', 'Medium')
-    if difficulty not in ('Easy', 'Medium', 'Hard', 'Expert'):
-        return jsonify(error='Choose a supported difficulty.'), 400
+    try:
+        validate_difficulty(difficulty)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    try:
+        return new_round(difficulty)
+    except (ValueError, KeyError, TypeError, OSError):
+        return jsonify(error='Cannot start a round. Check the game configuration.'), 503
+
+
+def new_round(difficulty):
+    key = cipher()
     rules = load_rules(ROOT / 'config/rules.yaml')
     rng = np.random.default_rng(secrets.randbits(64))
     dealt = rng.permutation(104)[:26].tolist()
     hands = [dealt[:13], dealt[13:]]
+    validate_deal(hands, 2)
     if difficulty == 'Expert':
         from agents.orchestrator import Orchestrator
         dealer = Orchestrator(rules).decide(hands[0], rng=rng, budget=4).layout
     elif difficulty == 'Hard':
-        payload = json.loads((ROOT / 'outputs/models/balanced.json').read_text())
-        if payload['training']['rules'] != rules.metadata():
-            raise ValueError('Saved model rules do not match.')
-        dealer = choose(enumerate_layouts(hands[0], rules), payload['model'])
+        model = load_policy(ROOT, 'balanced', rules)
+        dealer = choose(enumerate_layouts(hands[0], rules), model)
     else:
         dealer = arrange(hands[0], 'random' if difficulty == 'Easy' else 'balanced', rules, rng)
     layouts = [dealer, None]
     initial = arrange(hands[1], 'random', rules, rng)
     state = {'hands': hands, 'layouts': layouts, 'rules': rules.metadata(), 'difficulty': difficulty}
-    token = cipher().encrypt(json.dumps(state).encode()).decode()
+    validate_state(state, rules, 2)
+    token = key.encrypt(json.dumps(state).encode()).decode()
     return jsonify(token=token, rows=cards(initial), difficulty=difficulty, rules=rules.metadata())
 
 def round_state(data):
     """Authenticate a round before checking the player's arrangement."""
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or set(data) != {'token', 'rows'} or not isinstance(data['token'], str):
         raise ValueError('Expected round data')
     state = json.loads(cipher().decrypt(data['token'].encode(), ttl=7200))
     rules = load_rules(ROOT / 'config/rules.yaml')
-    if len(state['hands']) != 2 or len(state['layouts']) != 2 or state['rules'] != rules.metadata():
+    # Guidance only needs the player's hand. Check the full table before scoring.
+    if (not isinstance(state, dict) or not rules.matches(state.get('rules'))
+            or not isinstance(state.get('hands'), list) or len(state['hands']) != 2
+            or not isinstance(state['hands'][1], list)
+            or not isinstance(state.get('layouts'), list) or len(state['layouts']) != 2
+            or state['layouts'][1] is not None):
         raise ValueError('Round is no longer compatible')
+    validate_cards(state['hands'][1], 13)
+    if 'difficulty' in state:
+        validate_difficulty(state['difficulty'])
     return state, rules
 
 
 @app.post('/api/validate')
 def validate_arrangement():
     try:
-        data = request.get_json(silent=True)
+        data = request_data()
         state, rules = round_state(data)
         issues, order_rows = layout_feedback(state['hands'][1], data.get('rows'), rules)
         result = {'valid': not issues, 'issues': issues}
@@ -93,7 +129,7 @@ def validate_arrangement():
 @app.post('/api/submit')
 def submit():
     try:
-        data = request.get_json(silent=True)
+        data = request_data()
         state, rules = round_state(data)
         rows = data.get('rows')
         issues, order_rows = layout_feedback(state['hands'][1], rows, rules)
@@ -102,6 +138,7 @@ def submit():
             if order_rows:
                 result['order_rows'] = order_rows
             return jsonify(result), 400
+        validate_state(state, rules, 2)
         state['layouts'][1] = rows
         result = score_duel(state['hands'], state['layouts'], rules)
         players = [

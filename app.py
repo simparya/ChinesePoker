@@ -8,10 +8,13 @@ from game.cards import label
 
 def load_runtime():
     """Import numerical libraries after the page shell can display progress/errors."""
+    global validate_settings, validate_deal, validate_state, load_policy
     global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
     global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, Orchestrator
     import numpy as np
     import pandas as pd
+    from game.inputs import validate_settings, validate_deal, validate_state
+    from agents.policy_artifact import load_policy
     from game.deck import deal
     from game.hand_ranking import load_rules, rank, category
     from game.layout import enumerate_layouts, valid
@@ -38,29 +41,24 @@ def card_svg(card):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 140" role="img" aria-label="{name}" style="width:100%;max-width:96px"><rect x="1" y="1" width="98" height="138" rx="6" fill="#fffdf6" stroke="#bcb9b0"/><g fill="{color}" font-family="Arial,sans-serif"><text x="8" y="23" font-size="19" font-weight="bold">{face}</text><path d="{SUIT_PATHS[suit]}" transform="translate(50 70) scale(2)"/><text x="8" y="128" font-size="11">Copy {copy}</text></g></svg>'
 
 
-def load_model(name,rules):
-    path=ROOT/f'outputs/models/{name}.json'
-    if not path.exists():
-        raise ValueError('Generate the rules first: python main.py train')
-    payload=json.loads(path.read_text(encoding='utf-8'))
-    if payload['training']['rules']!=rules.metadata():
-        raise ValueError('Rules changed: retrain models for current config/rules.yaml')
-    return payload['model']
-
-
 def start_round(difficulty,budget,seed):
     load_runtime()
+    validate_settings(difficulty,budget,seed)
     rules=load_rules(ROOT/'config/rules.yaml');rng=np.random.default_rng(seed);hands=deal(rng)
+    validate_deal(hands,4)
     if difficulty=='Expert':
         dealer=Orchestrator(rules).decide(hands[0],rng=rng,budget=budget).layout
     elif difficulty=='Hard':
-        dealer=choose(enumerate_layouts(hands[0],rules),load_model('balanced',rules))
+        model=load_policy(ROOT,'balanced',rules)
+        dealer=choose(enumerate_layouts(hands[0],rules),model)
     else:
         dealer=arrange(hands[0],'random' if difficulty=='Easy' else 'balanced',rules,rng)
     layouts=[dealer,None,arrange(hands[2],'balanced',rules,rng),arrange(hands[3],'greedy',rules,rng)]
     initial=arrange(hands[1],'random',rules,rng)
-    return {'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
+    state={'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
             'layouts':layouts,'initial':initial,'revealed':False,'comparison':None,'budget':budget}
+    validate_state(state,rules,4)
+    return state
 
 
 def main():
@@ -81,11 +79,11 @@ def main():
         st.header('New round')
         difficulty=st.selectbox('Dealer difficulty',['Easy','Medium','Hard','Expert'])
         budget=st.number_input('Expert scenario tables',min_value=2,max_value=512,value=16,step=2)
-        seed=st.number_input('Round seed',min_value=0,value=10413,step=1)
+        seed=st.number_input('Round seed',min_value=0,max_value=2**53-1,value=10413,step=1)
         if st.button('Start game / new round'):
             try:
                 with st.spinner('Dealing and arranging AI cards...'):
-                    game=start_round(difficulty,int(budget),int(seed))
+                    game=start_round(difficulty,budget,seed)
                 for key in list(st.session_state):
                     if key.startswith(('row_','swap_')):del st.session_state[key]
                 st.session_state.game=game
@@ -93,9 +91,12 @@ def main():
         st.caption('Change the seed for a different deal. Configurable conventions are in config/rules.yaml.')
     if 'game' not in st.session_state:
         st.info('Choose a difficulty, then start a game.');return
-    game=st.session_state.game;rules=load_rules(ROOT/'config/rules.yaml')
-    if rules.metadata()!=game['rules']:
-        st.error('Rules changed during play. Start a new round.');return
+    game=st.session_state.game
+    try:
+        rules=load_rules(ROOT/'config/rules.yaml')
+        validate_state(game,rules,4)
+    except ValueError:
+        st.error('Round is invalid or rules changed. Start a new round.');return
     st.caption(f"Round seed {game['seed']} | {game['difficulty']} dealer. Copy A/B identifies each physical card.")
     human=game['hands'][1]
     for j,row in enumerate(game['initial']):
@@ -149,14 +150,18 @@ def main():
     st.subheader('Distilled policy vs. full optimizer')
     st.caption('Uses the same dealer hand and shared fresh opponent scenarios. These are Monte Carlo estimates, not outcomes against your submitted arrangement.')
     if st.button('Run paired policy comparison'):
+        try:
+            models={name:load_policy(ROOT,name,rules) for name in ('simple','balanced','advanced')}
+        except ValueError as exc:
+            st.error(str(exc));return
         with st.spinner('Comparing legal layouts on common scenarios...'):
             rng=np.random.default_rng(game['seed']+1000000);layouts=enumerate_layouts(game['hands'][0],rules)
             sample=scenarios(layouts.hand,rules,DEFAULT_MIXTURE,rng,game['budget'])
             full=optimize(layouts,DEFAULT_MIXTURE,rng,sampled=sample)
             result=[{'policy':'Full optimizer','estimated_rows_won':full.expected_wins,'decision_seconds':full.seconds,'layout':full.layout}]
             from agents.monte_carlo_optimizer import table_scores
-            for name in ('simple','balanced','advanced'):
-                started=time.perf_counter();rows=choose(layouts,load_model(name,rules))
+            for name,model in models.items():
+                started=time.perf_counter();rows=choose(layouts,model)
                 strengths=np.array([rank(row,rules) for row in rows])
                 result.append({'policy':name,'estimated_rows_won':float(table_scores(strengths,sample).mean()),
                                'decision_seconds':time.perf_counter()-started,'layout':rows})

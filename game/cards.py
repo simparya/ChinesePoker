@@ -7,11 +7,14 @@ DECK = tuple(range(104))
 
 
 def validate_cards(cards, size=None):
-    cards = tuple(cards)
-    if (size is not None and len(cards) != size) or len(set(cards)) != len(cards):
-        raise ValueError('Wrong card count or repeated physical card')
+    try:
+        cards = tuple(cards)
+    except TypeError as exc:
+        raise ValueError('Expected physical cards') from exc
     if any((not isinstance(c, Integral) or isinstance(c, bool)) or not 0 <= c < 104 for c in cards):
         raise ValueError('Physical card IDs must be integers 0..103')
+    if (size is not None and len(cards) != size) or len(set(cards)) != len(cards):
+        raise ValueError('Wrong card count or repeated physical card')
     return tuple(int(c) for c in cards)
 
 

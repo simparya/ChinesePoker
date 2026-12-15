@@ -8,6 +8,7 @@ import pandas as pd
 from game.hand_ranking import load_rules
 from training.dataset_generator import generate
 from agents.orchestrator import Orchestrator
+from agents.policy_artifact import load_saved_policy
 from evaluation.tournament import tournament
 from evaluation.experiments import optimization_benchmark, adaptation_benchmark
 from evaluation.reports import reports
@@ -38,8 +39,8 @@ def main():
     else:
         frame=pd.read_csv(root/'datasets/training.csv')
         metadata=json.loads((root/'datasets/training_metadata.json').read_text())
-        if metadata['rules']!=rules.metadata():raise ValueError('Training rules differ from current rules')
-        models={name:json.loads((root/f'models/{name}.json').read_text())['model']
+        if not rules.matches(metadata['rules']):raise ValueError('Training rules differ from current rules')
+        models={name:load_saved_policy(root,name,rules)
                 for name in ('simple','balanced','advanced','decision_list','threshold')}
         counts={name:len([v for v in model.get('left',[]) if v==-1]) for name,model in models.items()}
     if args.command in ('all','evaluate'):
