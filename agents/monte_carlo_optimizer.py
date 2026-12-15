@@ -29,7 +29,8 @@ def validate_sample(sample, rules):
 
 def validate_ranks(a, rules):
     """Check encoded front, middle and back ranks along the last axis."""
-    limit = 10 if rules.five_of_a_kind == 'highest' else 9
+    allow_five = rules.five_of_a_kind == 'highest' and rules.duplicate_faces == 'allow'
+    limit = 10 if allow_five else 9
     if a.dtype.kind not in 'iu' or np.any(a < 0) or np.any(a >= limit * BASE):
         raise ValueError('Scenario rank outside configured range')
     a = a.astype(np.int64, copy=False)

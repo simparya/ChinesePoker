@@ -82,3 +82,16 @@ def test_bad_observation_cannot_update_profile(ranks):
         dealer.observe(ranks)
     assert dealer.profiler.observations == 0
     assert dealer.profiler.mixture() == before
+
+
+def test_profiler_rejects_an_unrepresentable_prior():
+    from agents.opponent_profiler import OpponentProfiler
+    from agents.opponent_simulator import DEFAULT_MIXTURE
+    with pytest.raises(ValueError):
+        OpponentProfiler(DEFAULT_MIXTURE, smoothing=5e-324)
+
+
+def test_five_of_a_kind_needs_a_repeated_face():
+    rules = Rules(five_of_a_kind='highest', duplicate_faces='forbid_within_row')
+    with pytest.raises(ValueError):
+        validate_sample([[[1, 2, 9 * BASE + 14 * 15**4]] * 3], rules)

@@ -15,7 +15,11 @@ class OpponentProfiler:
                 for v in (smoothing, forgetting)) or forgetting > 1):
             raise ValueError('Invalid smoothing or forgetting')
         self.names = names
-        self.prior = weights * smoothing
+        with np.errstate(over='ignore', under='ignore'):
+            self.prior = weights * float(smoothing)
+            total = self.prior.sum()
+        if not np.isfinite(total) or total <= 0 or np.any((weights > 0) & (self.prior == 0)):
+            raise ValueError('Smoothing cannot preserve the opponent mixture')
         self.counts = self.prior.copy()
         self.forgetting = forgetting
         self.histograms = None
