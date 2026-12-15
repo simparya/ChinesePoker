@@ -63,8 +63,8 @@ def new():
     difficulty = data.get('difficulty', 'Medium')
     try:
         validate_difficulty(difficulty)
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
+    except ValueError:
+        return jsonify(error='Choose a supported difficulty.'), 400
     try:
         return new_round(difficulty)
     except (ValueError, KeyError, TypeError, OSError):

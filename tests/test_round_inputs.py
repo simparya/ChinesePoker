@@ -25,6 +25,16 @@ def test_invalid_deal_does_not_invoke_policy(client, monkeypatch, raw):
     assert response.status_code == 400 and set(response.json) == {'error'}
 
 
+def test_difficulty_error_never_returns_validator_details(client, monkeypatch):
+    def reject(_):
+        raise ValueError('private validator details')
+
+    monkeypatch.setattr(server, 'validate_difficulty', reject)
+    response = client.post('/api/new', json={'difficulty': 'Unknown'})
+    assert response.status_code == 400
+    assert response.json == {'error': 'Choose a supported difficulty.'}
+
+
 def test_failed_policy_load_is_private_and_precedes_search(client, monkeypatch):
     def unavailable(*args):
         raise ValueError('private details')
