@@ -24,12 +24,34 @@ class Rules:
         if type(self.equal_rows_legal) is not bool:
             raise ValueError('equal_rows_legal must be boolean')
 
+    def matches(self, metadata):
+        return (isinstance(metadata, dict) and type(metadata.get('equal_rows_legal')) is bool
+                and metadata == self.metadata())
+
     def metadata(self):
         return asdict(self)
 
 
+class _RulesLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        fields = super().construct_mapping(node, deep=deep)
+        if len(fields) != len(node.value):
+            raise ValueError('Duplicate game rule')
+        return fields
+
+
 def load_rules(path='config/rules.yaml'):
-    return Rules(**yaml.safe_load(Path(path).read_text(encoding='utf-8')))
+    try:
+        loader = _RulesLoader(Path(path).read_text(encoding='utf-8'))
+        try:
+            data = loader.get_single_data()
+        finally:
+            loader.dispose()
+    except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
+        raise ValueError('Cannot read game rules.') from exc
+    if not isinstance(data, dict) or data.keys() != Rules().metadata().keys():
+        raise ValueError('Expected all three game rule settings.')
+    return Rules(**data)
 
 
 def rank(cards, rules=Rules()):

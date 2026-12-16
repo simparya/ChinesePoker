@@ -3,17 +3,23 @@ import numpy as np
 from game.hand_ranking import BASE, rank
 from game.layout import enumerate_layouts
 from game.deck import deal
-from .opponent_simulator import arrange, validate_mixture
+from .opponent_simulator import arrange, bounded_count, validate_mixture
+from .monte_carlo_optimizer import validate_ranks
 from .tradeoff_evaluator import recipe_index
 
 
 class OpponentProfiler:
     def __init__(self, prior, smoothing=20., forgetting=1.):
         names, weights = validate_mixture(prior)
-        if smoothing <= 0 or not 0 < forgetting <= 1:
+        if (any(isinstance(v, bool) or not isinstance(v, (float, int)) or not 0 < v <= np.finfo(float).max
+                for v in (smoothing, forgetting)) or forgetting > 1):
             raise ValueError('Invalid smoothing or forgetting')
         self.names = names
-        self.prior = weights * smoothing
+        with np.errstate(over='ignore', under='ignore'):
+            self.prior = weights * float(smoothing)
+            total = self.prior.sum()
+        if not np.isfinite(total) or total <= 0 or np.any((weights > 0) & (self.prior == 0)):
+            raise ValueError('Smoothing cannot preserve the opponent mixture')
         self.counts = self.prior.copy()
         self.forgetting = forgetting
         self.histograms = None
@@ -28,6 +34,7 @@ class OpponentProfiler:
         """Fit the marginal model and, optionally, a joint model shrunk toward it."""
         if joint_prior_strength is not None and not (np.isfinite(joint_prior_strength) and joint_prior_strength > 0):
             raise ValueError('Joint prior strength must be finite and positive')
+        hands = bounded_count(hands, 'Calibration hands', 0)
         rng = np.random.default_rng(seed)
         hist = np.ones((len(self.names),3,10))
         triples = np.zeros((len(self.names), 10, 10, 10)) if joint_prior_strength is not None else None
@@ -70,9 +77,10 @@ class OpponentProfiler:
         return dict(zip(self.names, (self.counts/self.counts.sum()).tolist()))
 
     def observe(self, strengths, rules, *, full_hand=None):
-        strengths = np.asarray(strengths, dtype=np.int64)
-        if strengths.shape != (3,) or np.any(strengths < 0):
+        if (not isinstance(strengths, (tuple, list, np.ndarray)) or np.ma.isMaskedArray(strengths)
+                or np.shape(strengths) != (3,) or any(isinstance(v, (bool, np.bool_)) for v in strengths)):
             raise ValueError('Only permitted front/middle/back strength observations accepted')
+        strengths = validate_ranks(np.asarray(strengths), rules)
         cats = strengths//BASE
         if full_hand is not None:
             layouts = enumerate_layouts(full_hand, rules)

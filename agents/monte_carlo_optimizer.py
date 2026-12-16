@@ -2,15 +2,67 @@ from dataclasses import dataclass
 import time
 import numpy as np
 from scipy.stats import t
-from .opponent_simulator import scenarios
-from .tradeoff_evaluator import shortlist
+from game.hand_ranking import BASE
+from .opponent_simulator import MAX_TABLES, bounded_count, scenarios, validate_workload
+from .tradeoff_evaluator import RECIPES, shortlist
+
+
+DEFAULT_BUDGET = object()  # Supplied scenarios determine the count if omitted.
+
+
+def validate_sample(sample, rules):
+    if isinstance(sample, (list, tuple)):
+        def triple(row):
+            return isinstance(row, (tuple, list)) and len(row) == 3
+
+        if (len(sample) > MAX_TABLES or any(not triple(table) or any(
+                not triple(row) or any(type(v) is not int for v in row) for row in table)
+                for table in sample)):
+            raise ValueError('Invalid scenario ranks')
+    elif not isinstance(sample, np.ndarray) or np.ma.isMaskedArray(sample):
+        raise ValueError('Invalid scenario ranks')
+    a = np.asarray(sample)
+    if a.ndim != 3 or a.shape[1:] != (3, 3) or not 1 <= len(a) <= MAX_TABLES:
+        raise ValueError('Scenarios must have shape (tables, 3 opponents, 3 rows)')
+    return validate_ranks(a, rules)
+
+
+def validate_ranks(a, rules):
+    """Check encoded front, middle and back ranks along the last axis."""
+    allow_five = rules.five_of_a_kind == 'highest' and rules.duplicate_faces == 'allow'
+    limit = 10 if allow_five else 9
+    if a.dtype.kind not in 'iu' or np.any(a < 0) or np.any(a >= limit * BASE):
+        raise ValueError('Scenario rank outside configured range')
+    a = a.astype(np.int64, copy=False)
+    front = a[..., 0] // BASE
+    if np.any((front == 2) | (front > 3)):
+        raise ValueError('Invalid front category')
+    ordered = np.less_equal if rules.equal_rows_legal else np.less
+    if not np.all(ordered(a[..., :-1], a[..., 1:])):
+        raise ValueError('Invalid scenario row order')
+    return a
+
+
+def validate_search(rules, mixture, budget, *, prune=False, shortlist_size=96, sampled=None,
+                    max_budget=None, opponent_mc_budget=4):
+    if type(prune) is not bool:
+        raise ValueError('Expected a boolean pruning flag')
+    bounded_count(shortlist_size, 'Shortlist size', len(RECIPES))
+    if sampled is not None:
+        sampled = validate_sample(sampled, rules)
+    if budget is DEFAULT_BUDGET:
+        budget = 16 if sampled is None else len(sampled)
+    budget = bounded_count(budget, 'Scenario budget')
+    if sampled is not None and len(sampled) != budget:
+        raise ValueError('Sample count differs from budget')
+    limit = budget if max_budget is None else bounded_count(max_budget, 'Adaptive budget', budget)
+    validate_workload(mixture, limit, opponent_mc_budget)
+    return budget, sampled
 
 
 def utilities(layouts, opponent_strengths):
     """Sorted empirical CDFs; >= includes dealer-favored ties."""
-    a = np.asarray(opponent_strengths)
-    if a.ndim != 3 or a.shape[1:] != (3, 3) or not len(a):
-        raise ValueError('Scenarios must have shape (tables, 3 opponents, 3 rows)')
+    a = validate_sample(opponent_strengths, layouts.rules)
     probabilities = np.column_stack([
         np.searchsorted(np.sort(a[:,:,j].ravel()), layouts.strengths[:,j], side='right') / (len(a)*3)
         for j in range(3)])
@@ -35,12 +87,14 @@ class Decision:
     partition_id: int
 
 
-def optimize(layouts, mixture, rng, budget=16, *, prune=False, shortlist_size=96,
+def optimize(layouts, mixture, rng, budget=DEFAULT_BUDGET, *, prune=False, shortlist_size=96,
              sampled=None, max_budget=None, opponent_mc_budget=4):
     started = time.perf_counter()
+    budget, sampled = validate_search(layouts.rules, mixture, budget, prune=prune, shortlist_size=shortlist_size,
+                                      sampled=sampled, max_budget=max_budget, opponent_mc_budget=opponent_mc_budget)
     indices = shortlist(layouts, shortlist_size) if prune else np.arange(len(layouts.ids))
     candidates = layouts.take(indices)
-    sample = scenarios(layouts.hand, layouts.rules, mixture, rng, budget, opponent_mc_budget) if sampled is None else np.asarray(sampled)
+    sample = scenarios(layouts.hand, layouts.rules, mixture, rng, budget, opponent_mc_budget) if sampled is None else sampled
     while True:
         q, probabilities = utilities(candidates, sample)
         ordering = np.argsort(-q, kind='stable')
@@ -51,7 +105,7 @@ def optimize(layouts, mixture, rng, budget=16, *, prune=False, shortlist_size=96
         se = difference.std(ddof=1)/np.sqrt(len(sample)) if len(sample)>1 else np.inf
         if difference.mean() > 1.96*se:
             break
-        extra = min(len(sample), max_budget-len(sample))
+        extra = min(len(sample), int(max_budget)-len(sample))
         sample = np.concatenate([sample, scenarios(layouts.hand, layouts.rules, mixture, rng, extra, opponent_mc_budget)])
     values = table_scores(candidates.strengths[best], sample)
     se = float(values.std(ddof=1)/np.sqrt(len(values))) if len(values)>1 else None

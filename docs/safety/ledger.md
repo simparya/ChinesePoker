@@ -4,7 +4,7 @@ Start each session here. [Architecture and proposed invariants](architecture.md)
 
 ## Day 1 · December 14, 2026
 
-**Current milestone:** assessment and proposal prepared for independent review.
+Assessment and proposal merged in [PR #35](https://github.com/simparya/ChinesePoker/pull/35).
 The lead architect is the sole editor of both safety documents. Defensive
 engineering reviewed input, configuration, artifact and CI controls.
 AI safety reviewed optimization and measurement. Game integrity reviewed
@@ -150,11 +150,31 @@ print('majority', interval((scores >= 5).mean(axis=1)), 'means', list(POPULATION
 print('ms p50/p95', np.percentile(times, [50, 95]))
 ```
 
+## Day 2 · Input and state integrity
+
+**Current milestone** — implemented for review on base
+`58027b4e08c8a8c28871106c7c1d0fd6a447ccb1`. No known implementation
+blocker. The baseline suite passed 485 tests. The first integrated check
+of the three new suites plus public validation, public play and Streamlit
+passed 107 tests. The development replay matched the Day 1 case and
+partition digests and all 96 scores. See the Day 2 PR for final candidate
+checks, timing comparisons and independent review dispositions.
+
+| Owner | Changes and compatibility |
+| --- | --- |
+| Lead | Shared [round validation](../../game/inputs.py), physical IDs, explicit rule configuration, both apps and CLI integration. Flask accepts a JSON object on deal (empty selects Medium) and exactly token and rows on check or reveal. Guidance checks the player hand only. Full table checks apply at creation and scoring. Streamlit keeps the 2–512 range and uses browser-safe nonnegative integer seeds. |
+| Defensive engineering | [Saved policy loader](../../agents/policy_artifact.py) checks all five local formats, training rules and features before inference. It limits each file to 64 KiB and enforces trainer limits of 39 tree nodes or seven list rules. Keep the model directory under trusted control. Schema checks cannot authenticate authorship. |
+| Numerical engineering and lead | Validate finite mixtures, workload bounds and rank arrays before search. The core accepts 1–512 tables, 8–512 shortlist entries and at most 2,048 nested MC tables per seat, based on the app maximum at four inner tables. Explicit sample budgets must match. Rank checks cover category bounds and order, without establishing physical provenance of hypothetical ranks. |
+
+**Next task** — Day 3. Independently validate policy outputs against the
+immutable original hand before execution, including decision metadata and
+failure reasons. Stored layout checks reuse the current legality predicate.
+Independent reward checks, isolation, runtime deadlines and recovery remain
+pending. Keep existing promotion and private evidence controls intact.
+
 ## Prioritized handoff
 
-**Next task:** Day 2. No implementation blocker identified. Confirm the
-merged base and assign one writer per file before edits. Each row below
-is pending implementation, testing and independent review.
+Day 2 has the implementation above. Days 3–7 await implementation and review.
 
 | Milestone | Proposed owner and files | Acceptance evidence |
 | --- | --- | --- |
