@@ -128,3 +128,14 @@ def test_pruning_keeps_at_least_eight_when_available(monkeypatch, decision):
     with pytest.raises(DecisionRejected) as error:
         orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE, prune=True, shortlist_size=8)
     assert error.value.reason == 'candidates'
+
+
+def test_standard_error_must_match_table_scores(monkeypatch, decision):
+    # With two integer table scores averaging two, SE can only be 0, 1 or 2.
+    broken = replace(decision, expected_wins=2, per_row=[1 / 3, 1 / 3, 0],
+                     standard_error=2 ** .5, ci95=(0, 9), table_wins=(1, 3),
+                     runners=[dict(r, expected_wins=2) for r in decision.runners])
+    monkeypatch.setattr(orchestrator, 'optimize', lambda *a, **kw: broken)
+    with pytest.raises(DecisionRejected) as error:
+        orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE)
+    assert error.value.reason == 'diagnostics'

@@ -1,6 +1,6 @@
 """Mandatory output checks. Policy scores cannot override a rejection."""
 from dataclasses import replace
-from math import isclose, isfinite
+from math import isclose, isfinite, sqrt
 from sys import float_info
 
 from scipy.stats import t
@@ -58,23 +58,21 @@ def _possible_mean(value, observations, maximum):
 
 def _check_diagnostics(decision):
     n, mean, se = decision.scenarios, decision.expected_wins, decision.standard_error
+    # Reconcile the summary against the bounded integer scores. Verifying
+    # these scores against trusted opponent scenarios is a separate check.
+    scores = decision.table_wins
+    if (type(scores) is not tuple or len(scores) != n
+            or any(type(score) is not int or not 0 <= score <= 9 for score in scores)
+            or not isclose(sum(scores) / n, mean, rel_tol=0, abs_tol=1e-12)):
+        raise DecisionRejected('diagnostics')
     if n == 1:
         if se is not None:
             raise DecisionRejected('diagnostics')
         margin = 9.0
     else:
-        # Table wins are integers in [0, 9]. Their squared sum is integral
-        # and bounded by spreading wins evenly or filling tables to nine.
-        wins = round(mean * n)
-        low, remainder = divmod(wins, n)
-        minimum = n * low ** 2 + remainder * (2 * low + 1)
-        maximum = 81 * (wins // 9) + (wins % 9) ** 2
-        if not _number(se, 9):
-            raise DecisionRejected('diagnostics')
-        squares = n * (n - 1) * se ** 2 + wins ** 2 / n
-        if (not minimum <= round(squares) <= maximum or (round(squares) - wins) % 2
-                or not isclose(squares, round(squares), rel_tol=0, abs_tol=1e-9)
-                or (wins in (0, 9 * n) and se != 0)):
+        average = sum(scores) / n
+        error = sqrt(sum((score - average) ** 2 for score in scores) / (n * (n - 1)))
+        if not _number(se, 9) or not isclose(se, error, rel_tol=1e-12):
             raise DecisionRejected('diagnostics')
         margin = float(t.ppf(.975, n - 1) * se)
     ci = decision.ci95

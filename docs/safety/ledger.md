@@ -175,12 +175,13 @@ The lead owns the [guard](../../agents/decision_guard.py), shared
 Test engineering reproduced acceptance of a legal Expert layout with a
 nonfinite estimate in both apps before integration. After integration the
 [app tests](../../tests/test_live_decisions.py), [guard tests](../../tests/test_decision_guard.py)
-and round input suite passed 66 tests. See the PR for final checks and reviews.
+and round input suite passed 67 tests. See the PR for final checks and reviews.
 
 - **HARD** requires immutable 3/5/5 rows, the original physical cards and
   configured row legality for every level before issuing a token or replacing
   a practice round. Expert also checks partition IDs, workload, candidate
-  bounds, row probabilities, totals, intervals and runner summaries. A
+  bounds, row probabilities, totals, intervals and runner summaries. The
+  optimizer returns one integer per simulated table for checking uncertainty. A
   rejection carries a bounded internal reason and a generic player message.
 - **SOFT** leaves strategy, quality and efficiency to the existing policies.
   The guard must preserve valid decisions, including ties and both deck copies.
