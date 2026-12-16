@@ -139,3 +139,17 @@ def test_standard_error_must_match_table_scores(monkeypatch, decision):
     with pytest.raises(DecisionRejected) as error:
         orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE)
     assert error.value.reason == 'diagnostics'
+
+
+def test_row_totals_must_be_possible_across_tables(monkeypatch, decision):
+    # A sweep and a shutout force every row to win exactly half its comparisons.
+    result = replace(decision, table_wins=(0, 9), per_row=[.5] * 3, expected_wins=4.5,
+                     standard_error=4.5, ci95=(0, 9),
+                     runners=[dict(r, expected_wins=4) for r in decision.runners])
+    monkeypatch.setattr(orchestrator, 'optimize', lambda *a, **kw: result)
+    agent = orchestrator.Orchestrator(Rules())
+    assert agent.decide(HAND, sampled=SAMPLE) == result
+    result.per_row = [1, .5, 0]
+    with pytest.raises(DecisionRejected) as error:
+        agent.decide(HAND, sampled=SAMPLE)
+    assert error.value.reason == 'utility'

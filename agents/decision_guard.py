@@ -125,6 +125,12 @@ def verified_decision(hand, rules, decision, budget, *, legal_count, max_budget=
             or not isclose(3 * sum(rates), expected, rel_tol=0, abs_tol=1e-12)):
         raise DecisionRejected('utility')
     _check_diagnostics(decision)
+    # At each table the other two rows can account for at most six wins,
+    # and one row can contribute at most three.
+    minimum_wins = sum(max(0, wins - 6) for wins in decision.table_wins)
+    maximum_wins = sum(min(3, wins) for wins in decision.table_wins)
+    if any(not minimum_wins <= round(rate * 3 * reached) <= maximum_wins for rate in rates):
+        raise DecisionRejected('utility')
 
     if type(decision.runners) is not list or len(decision.runners) != min(5, count - 1):
         raise DecisionRejected('alternatives')
