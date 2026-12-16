@@ -9,10 +9,9 @@ from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
 from game.hand_ranking import BASE, load_rules, rank, category
 from game.inputs import validate_deal, validate_difficulty, validate_state
-from agents.policy_artifact import load_policy
-from game.layout import valid, enumerate_layouts, layout_feedback
+from agents.live_dealer import dealer_layout
+from game.layout import valid, layout_feedback
 from agents.opponent_simulator import arrange
-from agents.rule_distiller import choose
 
 ROOT = Path(__file__).resolve().parent.parent
 app = Flask(__name__)
@@ -78,14 +77,7 @@ def new_round(difficulty):
     dealt = rng.permutation(104)[:26].tolist()
     hands = [dealt[:13], dealt[13:]]
     validate_deal(hands, 2)
-    if difficulty == 'Expert':
-        from agents.orchestrator import Orchestrator
-        dealer = Orchestrator(rules).decide(hands[0], rng=rng, budget=4).layout
-    elif difficulty == 'Hard':
-        model = load_policy(ROOT, 'balanced', rules)
-        dealer = choose(enumerate_layouts(hands[0], rules), model)
-    else:
-        dealer = arrange(hands[0], 'random' if difficulty == 'Easy' else 'balanced', rules, rng)
+    dealer = dealer_layout(hands[0], rules, difficulty, rng, 4, ROOT)
     layouts = [dealer, None]
     initial = arrange(hands[1], 'random', rules, rng)
     state = {'hands': hands, 'layouts': layouts, 'rules': rules.metadata(), 'difficulty': difficulty}

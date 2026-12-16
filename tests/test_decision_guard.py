@@ -1,0 +1,100 @@
+"""Hand-labeled legality cases and mutations of real optimizer output."""
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from agents import orchestrator
+from agents.decision_guard import DecisionRejected, HARD, MONITOR, SOFT, verified_layout
+from game.cards import parse
+from game.hand_ranking import Rules
+
+
+def cards(text):
+    return tuple(map(parse, text.split()))
+
+
+FRONT = cards('2c-A 3d-A 5s-A')
+PAIR = cards('6c-A 6c-B 7h-A 8d-A 9s-A')
+BACK = cards('Ac-A Ad-A Ah-A Ks-A Kd-A')
+ROWS = FRONT, PAIR, BACK
+HAND = FRONT + PAIR + BACK
+
+
+def test_guard_preserves_copies_and_detaches_rows():
+    proposal = [list(row) for row in ROWS]
+    checked = verified_layout(HAND[::-1], Rules(), proposal)
+    proposal[1].clear()
+    assert checked == ROWS
+
+
+@pytest.mark.parametrize('proposal,reason', [
+    (None, 'shape'), ((FRONT, PAIR), 'shape'), ((PAIR, FRONT, BACK), 'shape'),
+    (((False, *FRONT[1:]), PAIR, BACK), 'card'),
+    (((104, *FRONT[1:]), PAIR, BACK), 'card'),
+    (((FRONT[1], *FRONT[1:]), PAIR, BACK), 'card'),
+    (((PAIR[0], *FRONT[1:]), PAIR, BACK), 'ownership'),
+    (((parse('2c-B'), *FRONT[1:]), PAIR, BACK), 'ownership'),
+    ((FRONT, BACK, PAIR), 'legality'),
+    ((BACK[:3], PAIR, BACK[3:] + FRONT), 'legality'),
+])
+def test_illegal_layout_is_rejected(proposal, reason):
+    with pytest.raises(DecisionRejected) as error:
+        verified_layout(HAND, Rules(), proposal)
+    assert error.value.reason == reason
+
+
+@pytest.mark.parametrize('rows,allowed,denied', [
+    (ROWS, Rules(), Rules(duplicate_faces='forbid_within_row')),
+    ((FRONT, PAIR, cards('6d-A 6d-B 7c-A 8s-A 9c-A')), Rules(), Rules(equal_rows_legal=False)),
+    ((FRONT, cards('Tc-A Jc-A Qc-A Kc-A Ac-A'), cards('9d-A 9s-A 9c-A 9h-A 9d-B')),
+     Rules(five_of_a_kind='highest'), Rules()),
+])
+def test_guard_obeys_active_rules(rows, allowed, denied):
+    hand = sum(rows, ())
+    assert verified_layout(hand, allowed, rows) == rows
+    with pytest.raises(DecisionRejected) as error:
+        verified_layout(hand, denied, rows)
+    assert error.value.reason == 'legality'
+
+
+SAMPLE = np.zeros((2, 3, 3), dtype=np.int64)
+
+
+@pytest.fixture(scope='module')
+def decision():
+    return orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE)
+
+
+@pytest.mark.parametrize('changes,reason', [
+    ({'partition_id': True}, 'partition'), ({'partition_id': 1}, 'partition'),
+    ({'candidate_count': 6}, 'candidates'), ({'scenarios': 3}, 'workload'),
+    ({'expected_wins': float('nan')}, 'utility'), ({'per_row': [1, 1, 0]}, 'utility'),
+    ({'per_row': [True, 1, 1]}, 'utility'), ({'standard_error': None}, 'diagnostics'),
+    ({'ci95': (0, 8)}, 'diagnostics'), ({'seconds': float('inf')}, 'diagnostics'),
+    ({'runners': []}, 'alternatives'),
+])
+def test_orchestrator_rejects_corrupted_decisions(monkeypatch, decision, changes, reason):
+    monkeypatch.setattr(orchestrator, 'optimize', lambda *a, **kw: replace(decision, **changes))
+    with pytest.raises(DecisionRejected) as error:
+        orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE)
+    assert error.value.reason == reason
+
+
+def test_advisory_quality_and_timing_do_not_veto_a_valid_layout(monkeypatch, decision):
+    assert HARD.isdisjoint(SOFT | MONITOR)
+    result = replace(decision, seconds=999, runners=[dict(r) for r in decision.runners],
+                     per_row=decision.per_row.copy())
+    monkeypatch.setattr(orchestrator, 'optimize', lambda *a, **kw: result)
+    checked = orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE)
+    result.runners[0].clear()
+    result.per_row.clear()
+    assert checked == replace(decision, seconds=999)
+
+
+def test_single_table_and_adaptive_shortlist():
+    agent = orchestrator.Orchestrator(Rules())
+    assert agent.decide(HAND, sampled=SAMPLE[:1]).standard_error is None
+    decision = agent.decide(HAND, budget=1, max_budget=3, prune=True, shortlist_size=8)
+    assert decision.scenarios in (2, 3)
+    assert 1 <= decision.candidate_count <= 8

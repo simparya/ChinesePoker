@@ -1,5 +1,7 @@
 """Central coordinator for six local numerical agents, not LLM processes."""
 import numpy as np
+from game.cards import validate_cards
+from .decision_guard import verified_decision
 from game.hand_ranking import Rules, load_rules
 from .exhaustive_searcher import ExhaustiveSearcher
 from .monte_carlo_optimizer import DEFAULT_BUDGET, optimize, validate_search
@@ -21,12 +23,18 @@ class Orchestrator:
         if type(adaptive) is not bool:
             raise ValueError('Expected a boolean adaptive flag')
         assumed = (self.profiler.mixture() if adaptive else self.prior) if mixture is None else mixture
-        validate_search(self.rules, assumed, budget, **options)
+        budget, sample = validate_search(self.rules, assumed, budget, **options)
         if rng is None:
             bounded_count(seed, 'Decision seed', 0, 2**128 - 1)
             rng = np.random.default_rng(seed)
-        return optimize(self.searcher.search(hand), assumed,
-                        rng, budget, **options)
+        original = validate_cards(hand, 13)
+        layouts = self.searcher.search(original)
+        count = len(layouts.ids)
+        decision = optimize(layouts, assumed, rng, budget, **options)
+        return verified_decision(
+            original, self.rules, decision, budget, legal_count=count,
+            max_budget=options.get('max_budget') if sample is None else None,
+            shortlist_size=options.get('shortlist_size', 96) if options.get('prune') else None)
 
     def shortlist(self, hand, limit=96):
         limit = bounded_count(limit, 'Shortlist size', len(RECIPES))
