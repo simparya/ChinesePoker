@@ -17,7 +17,10 @@ def dealer_layout(hand, rules, difficulty, rng, budget, root):
     try:
         if difficulty == 'Expert':
             result = Orchestrator(rules).decide(original, rng=rng, budget=budget)
-            return verified_decision(original, rules, result, budget).layout
+            # Live Expert always searches every legal layout. Verify that count
+            # even if the coordinator itself returns a malformed summary.
+            count = len(enumerate_layouts(original, rules).ids)
+            return verified_decision(original, rules, result, budget, legal_count=count).layout
         if difficulty == 'Hard':
             proposal = choose(enumerate_layouts(original, rules), model)
         else:

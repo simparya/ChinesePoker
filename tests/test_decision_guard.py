@@ -98,3 +98,33 @@ def test_single_table_and_adaptive_shortlist():
     decision = agent.decide(HAND, budget=1, max_budget=3, prune=True, shortlist_size=8)
     assert decision.scenarios in (2, 3)
     assert 1 <= decision.candidate_count <= 8
+
+
+@pytest.mark.parametrize('fault,reason', [
+    ('count', 'candidates'), ('error', 'diagnostics'), ('interval', 'diagnostics'),
+    ('row', 'utility'), ('runner', 'alternatives'),
+])
+def test_apps_recheck_expert_summary(monkeypatch, decision, fault, reason):
+    from agents.live_dealer import dealer_layout
+
+    changes = {
+        'count': dict(candidate_count=6),
+        'error': dict(standard_error=9),
+        'interval': dict(ci95=(0, 9)),
+        'row': dict(expected_wins=8.97, per_row=[.99, 1, 1], ci95=(8, 9),
+                    runners=[dict(r, expected_wins=8.5) for r in decision.runners]),
+        'runner': dict(runners=[dict(r, expected_wins=8.99) for r in decision.runners]),
+    }
+    broken = replace(decision, **changes[fault])
+    monkeypatch.setattr(orchestrator.Orchestrator, 'decide', lambda *a, **kw: broken)
+    with pytest.raises(DecisionRejected) as error:
+        dealer_layout(HAND, Rules(), 'Expert', None, 2, None)
+    assert error.value.reason == reason
+
+
+def test_pruning_keeps_at_least_eight_when_available(monkeypatch, decision):
+    broken = replace(decision, candidate_count=1, runners=[])
+    monkeypatch.setattr(orchestrator, 'optimize', lambda *a, **kw: broken)
+    with pytest.raises(DecisionRejected) as error:
+        orchestrator.Orchestrator(Rules()).decide(HAND, sampled=SAMPLE, prune=True, shortlist_size=8)
+    assert error.value.reason == 'candidates'

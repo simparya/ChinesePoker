@@ -3,6 +3,8 @@ from dataclasses import replace
 from math import isclose, isfinite
 from sys import float_info
 
+from scipy.stats import t
+
 from game.cards import validate_cards
 from game.layout import partitions, valid
 from .monte_carlo_optimizer import Decision
@@ -47,6 +49,43 @@ def _number(value, maximum):
             and 0 <= value <= maximum)
 
 
+def _possible_mean(value, observations, maximum):
+    if not _number(value, maximum):
+        return False
+    wins = value * observations
+    return isclose(wins, round(wins), rel_tol=0, abs_tol=1e-10)
+
+
+def _check_diagnostics(decision):
+    n, mean, se = decision.scenarios, decision.expected_wins, decision.standard_error
+    if n == 1:
+        if se is not None:
+            raise DecisionRejected('diagnostics')
+        margin = 9.0
+    else:
+        # Table wins are integers in [0, 9]. Their squared sum is integral
+        # and bounded by spreading wins evenly or filling tables to nine.
+        wins = round(mean * n)
+        low, remainder = divmod(wins, n)
+        minimum = n * low ** 2 + remainder * (2 * low + 1)
+        maximum = 81 * (wins // 9) + (wins % 9) ** 2
+        if not _number(se, 9):
+            raise DecisionRejected('diagnostics')
+        squares = n * (n - 1) * se ** 2 + wins ** 2 / n
+        if (not minimum <= round(squares) <= maximum or (round(squares) - wins) % 2
+                or not isclose(squares, round(squares), rel_tol=0, abs_tol=1e-9)
+                or (wins in (0, 9 * n) and se != 0)):
+            raise DecisionRejected('diagnostics')
+        margin = float(t.ppf(.975, n - 1) * se)
+    ci = decision.ci95
+    bounds = (max(0., mean - margin), min(9., mean + margin))
+    if (type(ci) is not tuple or len(ci) != 2 or not all(_number(v, 9) for v in ci)
+            or not ci[0] <= mean <= ci[1]
+            or not all(isclose(v, b, rel_tol=0, abs_tol=1e-12) for v, b in zip(ci, bounds))
+            or not _number(decision.seconds, float_info.max)):
+        raise DecisionRejected('diagnostics')
+
+
 def _partition(hand, rules, proposal, index):
     rows = verified_layout(hand, rules, proposal)
     positions = partitions()[1]
@@ -59,7 +98,7 @@ def _partition(hand, rules, proposal, index):
     return rows
 
 
-def verified_decision(hand, rules, decision, budget, *, max_budget=None, legal_count=None,
+def verified_decision(hand, rules, decision, budget, *, legal_count, max_budget=None,
                       shortlist_size=None):
     """Validate the Expert result independently of policy-owned ranks and arrays."""
     if type(decision) is not Decision:
@@ -67,10 +106,9 @@ def verified_decision(hand, rules, decision, budget, *, max_budget=None, legal_c
     hand = tuple(sorted(hand))
     layout = _partition(hand, rules, decision.layout, decision.partition_id)
     count = decision.candidate_count
-    if (type(count) is not int or not 1 <= count <= len(partitions()[1])
-            or (legal_count is not None and count > legal_count)
-            or (shortlist_size is None and legal_count is not None and count != legal_count)
-            or (shortlist_size is not None and count > shortlist_size)):
+    minimum = legal_count if shortlist_size is None else min(8, legal_count)
+    maximum = legal_count if shortlist_size is None else min(shortlist_size, legal_count)
+    if type(count) is not int or not minimum <= count <= maximum:
         raise DecisionRejected('candidates')
     # The optimizer expands only by doubling or by the remaining allowance.
     limit = budget if max_budget is None else int(max_budget)
@@ -85,16 +123,10 @@ def verified_decision(hand, rules, decision, budget, *, max_budget=None, legal_c
     expected = decision.expected_wins
     rates = decision.per_row
     if (not _number(expected, 9) or type(rates) is not list or len(rates) != 3
-            or not all(_number(value, 1) for value in rates)
+            or not all(_possible_mean(value, reached * 3, 1) for value in rates)
             or not isclose(3 * sum(rates), expected, rel_tol=0, abs_tol=1e-12)):
         raise DecisionRejected('utility')
-    ci = decision.ci95
-    if (type(ci) is not tuple or len(ci) != 2 or not all(_number(v, 9) for v in ci)
-            or not ci[0] <= expected <= ci[1]
-            or (decision.standard_error is not None if reached == 1
-                else not _number(decision.standard_error, 9))
-            or not _number(decision.seconds, float_info.max)):
-        raise DecisionRejected('diagnostics')
+    _check_diagnostics(decision)
 
     if type(decision.runners) is not list or len(decision.runners) != min(5, count - 1):
         raise DecisionRejected('alternatives')
@@ -105,7 +137,7 @@ def verified_decision(hand, rules, decision, budget, *, max_budget=None, legal_c
             raise DecisionRejected('alternatives')
         index = entry['partition_id']
         rows = _partition(hand, rules, entry['layout'], index)
-        if index in seen or not _number(entry['expected_wins'], expected):
+        if index in seen or not _possible_mean(entry['expected_wins'], reached, expected):
             raise DecisionRejected('alternatives')
         seen.add(index)
         expected = entry['expected_wins']

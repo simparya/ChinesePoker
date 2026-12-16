@@ -175,7 +175,7 @@ The lead owns the [guard](../../agents/decision_guard.py), shared
 Test engineering reproduced acceptance of a legal Expert layout with a
 nonfinite estimate in both apps before integration. After integration the
 [app tests](../../tests/test_live_decisions.py), [guard tests](../../tests/test_decision_guard.py)
-and round input suite passed 60 tests. See the PR for final checks and reviews.
+and round input suite passed 66 tests. See the PR for final checks and reviews.
 
 - **HARD** requires immutable 3/5/5 rows, the original physical cards and
   configured row legality for every level before issuing a token or replacing
