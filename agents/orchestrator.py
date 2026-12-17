@@ -1,8 +1,9 @@
 """Central coordinator for six local numerical agents, not LLM processes."""
 import numpy as np
 from game.cards import validate_cards
-from .decision_guard import verified_decision
 from game.hand_ranking import Rules, load_rules
+from .reward import verify_estimate
+from .decision_guard import verified_decision
 from .exhaustive_searcher import ExhaustiveSearcher
 from .monte_carlo_optimizer import DEFAULT_BUDGET, optimize, validate_search
 from .opponent_simulator import DEFAULT_MIXTURE, bounded_count
@@ -30,11 +31,23 @@ class Orchestrator:
         original = validate_cards(hand, 13)
         layouts = self.searcher.search(original)
         count = len(layouts.ids)
+        generated = []
+        if sample is not None:
+            options['sampled'] = sample.copy()
+        else:
+            # Adaptive searches may stop early. Retain only the actual final batch.
+            options['_record_sample'] = generated.append
         decision = optimize(layouts, assumed, rng, budget, **options)
-        return verified_decision(
+        checked = verified_decision(
             original, self.rules, decision, budget, legal_count=count,
             max_budget=options.get('max_budget') if sample is None else None,
             shortlist_size=options.get('shortlist_size', 96) if options.get('prune') else None)
+
+        if sample is None:
+            if len(generated) != 1:
+                raise ValueError('Missing final scenario sample')
+            sample = generated[0]
+        return verify_estimate(original, self.rules, checked, sample)
 
     def shortlist(self, hand, limit=96):
         limit = bounded_count(limit, 'Shortlist size', len(RECIPES))

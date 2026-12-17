@@ -2,6 +2,7 @@ import numpy as np
 from .cards import validate_cards
 from .hand_ranking import rank, Rules
 from .layout import valid
+from .objective import verify_score
 
 
 def score_table(hands, layouts, rules=Rules()):
@@ -12,6 +13,7 @@ def score_table(hands, layouts, rules=Rules()):
         raise ValueError('Fouled layout: no objective score assigned')
     strengths = np.array([[rank(row, rules) for row in a] for a in layouts])
     wins = strengths[0] >= strengths[1:]
-    return {'dealer_wins': int(wins.sum()), 'per_row_wins': wins.sum(axis=0).tolist(),
-            'comparisons': wins.tolist(), 'ties': (strengths[0] == strengths[1:]).tolist(),
-            'strengths': strengths.tolist()}
+    score = {'dealer_wins': int(wins.sum()), 'per_row_wins': wins.sum(axis=0).tolist(),
+             'comparisons': wins.tolist(), 'ties': (strengths[0] == strengths[1:]).tolist(),
+             'strengths': strengths.tolist()}
+    return verify_score(hands, layouts, rules, score)

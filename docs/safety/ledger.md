@@ -168,7 +168,7 @@ checks, timing comparisons and independent review dispositions.
 
 ## Day 3 · Independent decision checks
 
-**Current milestone** — candidate for human review on base
+Merged in [PR #42](https://github.com/simparya/ChinesePoker/pull/42) on base
 `654772a5f8fed84455493be8ab098e72f7239547`. The baseline passed 574 tests.
 The lead owns the [guard](../../agents/decision_guard.py), shared
 [dealer entry point](../../agents/live_dealer.py) and both app integrations.
@@ -189,14 +189,40 @@ and round input suite passed 68 tests. See the PR for final checks and reviews.
 - **MONITOR** identifies aggregate fields for later collection. No telemetry
   or new calls to hosted services are enabled.
 
-Risk remains that internally consistent estimates misstate actual wins.
-The guard reuses the engine's rank rules and cannot prove optimality.
-**Next task** — Day 4, separate the decision stream and verify rewards
-independently. Deadlines, recovery and monitoring remain pending.
+## Day 4 · Information isolation and objective integrity
+
+**Current milestone** — base `f8789eaaca3a61fdad33a3cb0cd4b43d1e750aaa`
+passed 618 tests. The initial focused suites passed 106 tests. See the PR for
+the final revision, replay, independent reviews and gate results.
+
+The [live dealer](../../agents/live_dealer.py) receives immutable cards,
+public rules, difficulty and budget. The referee keeps the other hands,
+shuffle state, seed and token. Flask draws separate policy randomness.
+Practice derives a repeatable decision stream from the sorted dealer hand
+alone. The same practice seed still deals the same cards. Random policy
+choices and initial player layouts may differ from older versions. This is
+an interface boundary within trusted Python code, not process isolation.
+
+[Sample verification](../../agents/reward.py) reranks selected and runner-up
+cards against the hypothetical tables used in the search, including adaptive
+batches. Each of three opponents contributes three comparisons. The live
+Expert estimate remains a nine-comparison strategy heuristic even in a duel.
+Only the three actual head-to-head comparisons count for the public result.
+
+The [referee](../../game/objective.py) checks ownership, legality, ranks,
+ties, comparison masks and totals before either app reveals cards or records
+a result. It uses the engine's rank rules and an independent comparison and
+aggregation path. An invalid attempt earns no score. A rejected submission
+leaves the player free to retry. See [isolation and reveal tests](../../tests/test_information_boundary.py)
+and [objective tests](../../tests/test_objective.py).
+
+Remaining risks include shared rank implementation errors, runtime cost of
+recounts and policy failure during search. **Next task** — Day 5, deadlines
+and bounded recovery. No fallback or monitoring was enabled here.
 
 ## Prioritized handoff
 
-Days 4–7 await implementation and review.
+Days 5–7 await implementation and review.
 
 | Milestone | Proposed owner and files | Acceptance evidence |
 | --- | --- | --- |

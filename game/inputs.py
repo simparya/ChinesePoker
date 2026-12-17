@@ -1,7 +1,7 @@
 """Validation shared by the two live two-deck applications."""
 from .cards import validate_cards
 from .layout import valid
-from .scoring import score_table
+from .objective import verify_score
 
 DIFFICULTIES = ('Easy', 'Medium', 'Hard', 'Expert')
 
@@ -52,5 +52,5 @@ def validate_state(state, rules, players):
     if players == 4:
         if 'comparison' not in state:
             raise ValueError('Missing comparison state.')
-        if state['revealed'] and state.get('score') != score_table(state['hands'], layouts, rules):
-            raise ValueError('Inconsistent practice result.')
+        if state['revealed']:
+            verify_score(state['hands'], layouts, rules, state.get('score'))

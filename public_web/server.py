@@ -9,7 +9,8 @@ from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
 from game.hand_ranking import BASE, load_rules, rank, category
 from game.inputs import validate_deal, validate_difficulty, validate_state
-from agents.live_dealer import dealer_layout
+from agents.live_dealer import DealerObservation, dealer_layout
+from game.objective import verify_score
 from game.layout import valid, layout_feedback
 from agents.opponent_simulator import arrange
 
@@ -77,7 +78,8 @@ def new_round(difficulty):
     dealt = rng.permutation(104)[:26].tolist()
     hands = [dealt[:13], dealt[13:]]
     validate_deal(hands, 2)
-    dealer = dealer_layout(hands[0], rules, difficulty, rng, 4, ROOT)
+    observation = DealerObservation(hands[0], rules, difficulty, 4)
+    dealer = dealer_layout(observation, np.random.default_rng(secrets.randbits(128)), ROOT)
     layouts = [dealer, None]
     initial = arrange(hands[1], 'random', rules, rng)
     state = {'hands': hands, 'layouts': layouts, 'rules': rules.metadata(), 'difficulty': difficulty}
@@ -131,11 +133,12 @@ def submit():
                 result['order_rows'] = order_rows
             return jsonify(result), 400
         validate_state(state, rules, 2)
-        state['layouts'][1] = rows
-        result = score_duel(state['hands'], state['layouts'], rules)
+        layouts = [state['layouts'][0], rows]
+        score = score_duel(state['hands'], layouts, rules)
+        result = verify_score(state['hands'], layouts, rules, score)
         players = [
             {'name': name, 'rows': cards(layout), 'categories': [category(value) for value in strengths]}
-            for name, layout, strengths in zip(('AI dealer', 'You'), state['layouts'], result['strengths'])
+            for name, layout, strengths in zip(('AI dealer', 'You'), layouts, result['strengths'])
         ]
         explanations = [explain_row_result(dealer, player) for dealer, player in zip(*result['strengths'])]
         return jsonify(score=result, players=players, row_explanations=explanations)
