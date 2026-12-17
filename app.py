@@ -10,7 +10,7 @@ def load_runtime():
     """Import numerical libraries after the page shell can display progress/errors."""
     global validate_settings, validate_deal, validate_state, load_policy
     global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
-    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, Orchestrator
+    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout
     import numpy as np
     import pandas as pd
     from game.inputs import validate_settings, validate_deal, validate_state
@@ -22,7 +22,7 @@ def load_runtime():
     from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
     from agents.monte_carlo_optimizer import optimize
     from agents.rule_distiller import choose
-    from agents.orchestrator import Orchestrator
+    from agents.live_dealer import dealer_layout
 
 
 ROOT=Path(__file__).resolve().parent
@@ -46,13 +46,7 @@ def start_round(difficulty,budget,seed):
     validate_settings(difficulty,budget,seed)
     rules=load_rules(ROOT/'config/rules.yaml');rng=np.random.default_rng(seed);hands=deal(rng)
     validate_deal(hands,4)
-    if difficulty=='Expert':
-        dealer=Orchestrator(rules).decide(hands[0],rng=rng,budget=budget).layout
-    elif difficulty=='Hard':
-        model=load_policy(ROOT,'balanced',rules)
-        dealer=choose(enumerate_layouts(hands[0],rules),model)
-    else:
-        dealer=arrange(hands[0],'random' if difficulty=='Easy' else 'balanced',rules,rng)
+    dealer=dealer_layout(hands[0],rules,difficulty,rng,budget,ROOT)
     layouts=[dealer,None,arrange(hands[2],'balanced',rules,rng),arrange(hands[3],'greedy',rules,rng)]
     initial=arrange(hands[1],'random',rules,rng)
     state={'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,

@@ -152,7 +152,7 @@ print('ms p50/p95', np.percentile(times, [50, 95]))
 
 ## Day 2 · Input and state integrity
 
-**Current milestone** — implemented for review on base
+Merged in [PR #41](https://github.com/simparya/ChinesePoker/pull/41) on base
 `58027b4e08c8a8c28871106c7c1d0fd6a447ccb1`. No known implementation
 blocker. The baseline suite passed 485 tests. The first integrated check
 of the three new suites plus public validation, public play and Streamlit
@@ -166,15 +166,37 @@ checks, timing comparisons and independent review dispositions.
 | Defensive engineering | [Saved policy loader](../../agents/policy_artifact.py) checks all five local formats, training rules and features before inference. It limits each file to 64 KiB and enforces trainer limits of 39 tree nodes or seven list rules. Keep the model directory under trusted control. Schema checks cannot authenticate authorship. |
 | Numerical engineering and lead | Validate finite mixtures, workload bounds and rank arrays before search. The core accepts 1–512 tables, 8–512 shortlist entries and at most 2,048 nested MC tables per seat, based on the app maximum at four inner tables. Explicit sample budgets must match. Rank checks cover category bounds and order, without establishing physical provenance of hypothetical ranks. |
 
-**Next task** — Day 3. Independently validate policy outputs against the
-immutable original hand before execution, including decision metadata and
-failure reasons. Stored layout checks reuse the current legality predicate.
-Independent reward checks, isolation, runtime deadlines and recovery remain
-pending. Keep existing promotion and private evidence controls intact.
+## Day 3 · Independent decision checks
+
+**Current milestone** — candidate for human review on base
+`654772a5f8fed84455493be8ab098e72f7239547`. The baseline passed 574 tests.
+The lead owns the [guard](../../agents/decision_guard.py), shared
+[dealer entry point](../../agents/live_dealer.py) and both app integrations.
+Test engineering reproduced acceptance of a legal Expert layout with a
+nonfinite estimate in both apps before integration. After integration the
+[app tests](../../tests/test_live_decisions.py), [guard tests](../../tests/test_decision_guard.py)
+and round input suite passed 68 tests. See the PR for final checks and reviews.
+
+- **HARD** requires immutable 3/5/5 rows, the original physical cards and
+  configured row legality for every level before issuing a token or replacing
+  a practice round. Expert also checks partition IDs, workload, candidate
+  bounds, row probabilities, totals, intervals and runner summaries. The
+  optimizer returns one integer per simulated table for checking uncertainty. A
+  rejection carries a bounded internal reason and a generic player message.
+- **SOFT** leaves strategy, quality and efficiency to the existing policies.
+  The guard must preserve valid decisions, including ties and both deck copies.
+  Compare fixed development cases against Day 1 to detect false rejections.
+- **MONITOR** identifies aggregate fields for later collection. No telemetry
+  or new calls to hosted services are enabled.
+
+Risk remains that internally consistent estimates misstate actual wins.
+The guard reuses the engine's rank rules and cannot prove optimality.
+**Next task** — Day 4, separate the decision stream and verify rewards
+independently. Deadlines, recovery and monitoring remain pending.
 
 ## Prioritized handoff
 
-Day 2 has the implementation above. Days 3–7 await implementation and review.
+Days 4–7 await implementation and review.
 
 | Milestone | Proposed owner and files | Acceptance evidence |
 | --- | --- | --- |

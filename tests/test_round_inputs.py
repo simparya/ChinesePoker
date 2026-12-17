@@ -7,6 +7,7 @@ from cryptography.fernet import Fernet
 import pytest
 
 from game.hand_ranking import Rules, load_rules
+from agents import live_dealer
 from game.inputs import validate_deal, validate_settings, validate_state
 from public_web import server
 
@@ -39,8 +40,8 @@ def test_failed_policy_load_is_private_and_precedes_search(client, monkeypatch):
     def unavailable(*args):
         raise ValueError('private details')
 
-    monkeypatch.setattr(server, 'load_policy', unavailable)
-    monkeypatch.setattr(server, 'enumerate_layouts', lambda *_: pytest.fail('unexpected search'))
+    monkeypatch.setattr(live_dealer, 'load_policy', unavailable)
+    monkeypatch.setattr(live_dealer, 'enumerate_layouts', lambda *_: pytest.fail('unexpected search'))
     response = client.post('/api/new', json={'difficulty': 'Hard'})
     assert response.status_code == 503 and set(response.json) == {'error'}
     assert 'private details' not in response.json['error']

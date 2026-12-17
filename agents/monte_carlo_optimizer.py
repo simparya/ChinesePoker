@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import time
 import numpy as np
 from scipy.stats import t
@@ -85,6 +85,7 @@ class Decision:
     scenarios: int
     candidate_count: int
     partition_id: int
+    table_wins: tuple = field(repr=False)
 
 
 def optimize(layouts, mixture, rng, budget=DEFAULT_BUDGET, *, prune=False, shortlist_size=96,
@@ -114,4 +115,5 @@ def optimize(layouts, mixture, rng, budget=DEFAULT_BUDGET, *, prune=False, short
                 'layout': candidates.layout(int(i))} for i in ordering[1:6]]
     return Decision(candidates.layout(best), float(q[best]), probabilities[best].tolist(),
                     (max(0., float(q[best])-margin), min(9., float(q[best])+margin)), se,
-                    runners, time.perf_counter()-started, len(sample), len(indices), int(candidates.ids[best]))
+                    runners, time.perf_counter()-started, len(sample), len(indices), int(candidates.ids[best]),
+                    tuple(values.tolist()))
