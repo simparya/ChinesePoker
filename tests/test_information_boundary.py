@@ -50,15 +50,15 @@ def test_practice_decision_ignores_hidden_cards_and_shuffle_state(monkeypatch, l
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setenv('POKER_ROUND_KEY', Fernet.generate_key().decode())
+    # Pin just the independent initial-layout generator to keep the submitted rows distinct.
+    default_rng = np.random.default_rng
+    monkeypatch.setattr(server.np.random, 'default_rng',
+                        lambda seed=None: default_rng(555 if seed is None else seed))
     return server.app.test_client()
 
 
 def test_public_policy_cannot_advance_deal_stream(client, monkeypatch):
     actual = server.dealer_layout
-    # Pin just the independent initial-layout generator for a paired comparison.
-    default_rng = np.random.default_rng
-    monkeypatch.setattr(server.np.random, 'default_rng',
-                        lambda seed=None: default_rng(555 if seed is None else seed))
     seeds = iter([84, 118, 84, 118])
     monkeypatch.setattr(server.secrets, 'randbits', lambda bits: next(seeds))
     first = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()

@@ -92,3 +92,11 @@ def test_table_rejects_consistent_score_from_wrong_ranks(table, monkeypatch):
     monkeypatch.setattr('game.scoring.rank', lambda row, rules: 0)
     with pytest.raises(ValueError, match='strengths'):
         score_table(*table)
+
+
+def test_fouled_policy_cannot_earn_sampled_wins(table):
+    from agents.reward import sampled_wins
+
+    hands, layouts = table
+    with pytest.raises(ValueError, match='fouled'):
+        sampled_wins(hands[0], Rules(), layouts[1], [[[0, 0, 0]] * 3])
