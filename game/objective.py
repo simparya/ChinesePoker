@@ -1,5 +1,7 @@
 """Verify completed two-deck scores independently of the scoring implementations."""
 
+from copy import deepcopy
+
 from .cards import validate_cards
 from .hand_ranking import Rules, rank
 from .layout import valid
@@ -51,3 +53,9 @@ def verify_score(hands, layouts, rules, score):
         if not _matches(score[field], value):
             raise ValueError(f'Incorrect score field: {field}')
     return expected
+
+
+def checked_result(scorer, hands, layouts, rules):
+    """Keep the committed deal and proposed rows out of the scorer's mutable inputs."""
+    result = scorer(deepcopy(hands), deepcopy(layouts), rules)
+    return verify_score(hands, layouts, rules, result)

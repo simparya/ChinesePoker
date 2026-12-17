@@ -7,16 +7,21 @@ from agents.research_candidate import decide
 from agents.tradeoff_evaluator import RECIPES, recipe_index, shortlist as select_shortlist
 from evaluation import research_experiments
 from game.hand_ranking import Rules
-from game.layout import Layouts, enumerate_layouts, valid
+from game.layout import enumerate_layouts, valid
 
 
 def test_resampling_measures_row_tradeoffs_on_selection_and_independent_probe_tables(monkeypatch):
     rules = Rules()
     hand = tuple(range(13))
-    layouts = Layouts(hand, np.array([0, 1]), np.array([[1, 3, 5], [2, 3, 4]]), rules)
-    sample_a = np.tile([[1, 3, 5], [1, 3, 5], [2, 3, 5]], (2, 1, 1))
-    sample_b = np.tile([[2, 3, 4], [2, 3, 4], [2, 3, 5]], (2, 1, 1))
-    probe = np.tile([[2, 3, 4], [2, 3, 5], [1, 3, 5]], (3, 1, 1))
+    # Physical partitions with a stronger front traded for a weaker back.
+    pool = enumerate_layouts(hand, rules)
+    layouts = pool.take(np.searchsorted(pool.ids, [504, 2520]))
+    a, b = layouts.strengths
+    assert a[0] < b[0] and a[1] == b[1] and a[2] > b[2]
+    both = [b[0], a[1], a[2]]
+    sample_a = np.tile([a, a, both], (2, 1, 1))
+    sample_b = np.tile([b, b, both], (2, 1, 1))
+    probe = np.tile([b, both, a], (3, 1, 1))
     tables = [(object(), object()), (object(), object())]
     choices = []
     draws = []
@@ -31,7 +36,7 @@ def test_resampling_measures_row_tradeoffs_on_selection_and_independent_probe_ta
         assert (hands, opponents) == tables[(len(choices) // 2) - 1]
         assert choices[-2].layout == layouts.layout(0) and include_rows
         assert len(draws) == len(choices)
-        wins = [2, 1, 0] if decision.partition_id == 1 else [0, 1, 1]
+        wins = [2, 1, 0] if decision.partition_id == layouts.ids[1] else [0, 1, 1]
         return {'realized_rows_won': {'reference': sum(wins)},
                 'realized_wins_by_row': {'reference': wins}}
 

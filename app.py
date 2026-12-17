@@ -10,7 +10,7 @@ def load_runtime():
     """Import numerical libraries after the page shell can display progress/errors."""
     global validate_settings, validate_deal, validate_state, load_policy
     global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
-    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout, DealerObservation, verify_score
+    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout, DealerObservation, checked_result
     import numpy as np
     import pandas as pd
     from game.inputs import validate_settings, validate_deal, validate_state
@@ -23,7 +23,7 @@ def load_runtime():
     from agents.monte_carlo_optimizer import optimize
     from agents.rule_distiller import choose
     from agents.live_dealer import dealer_layout, DealerObservation
-    from game.objective import verify_score
+    from game.objective import checked_result
 
 
 ROOT=Path(__file__).resolve().parent
@@ -49,10 +49,10 @@ def start_round(difficulty,budget,seed):
     validate_deal(hands,4)
     observation=DealerObservation(hands[0],rules,difficulty,budget)
     # Reproducible practice decisions without exposing the shuffle seed or state.
-    policy_rng=np.random.default_rng(sorted(observation.hand))
-    dealer=dealer_layout(observation,policy_rng,ROOT)
-    layouts=[dealer,None,arrange(hands[2],'balanced',rules,rng),arrange(hands[3],'greedy',rules,rng)]
-    initial=arrange(hands[1],'random',rules,rng)
+    streams=[np.random.default_rng(sorted(hand)) for hand in hands]
+    dealer=dealer_layout(observation,streams[0],ROOT)
+    layouts=[dealer,None,arrange(hands[2],'balanced',rules,streams[2]),arrange(hands[3],'greedy',rules,streams[3])]
+    initial=arrange(hands[1],'random',rules,streams[1])
     state={'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
             'layouts':layouts,'initial':initial,'revealed':False,'comparison':None,'budget':budget}
     validate_state(state,rules,4)
@@ -66,8 +66,7 @@ def submit_round(game, proposed, rules):
         raise ValueError('Round already revealed')
     layouts = list(game['layouts'])
     layouts[1] = proposed
-    score = score_table(game['hands'], layouts, rules)
-    checked = verify_score(game['hands'], layouts, rules, score)
+    checked = checked_result(score_table, game['hands'], layouts, rules)
     game.update(layouts=layouts, score=checked, revealed=True)
 
 

@@ -55,6 +55,10 @@ def client(monkeypatch):
 
 def test_public_policy_cannot_advance_deal_stream(client, monkeypatch):
     actual = server.dealer_layout
+    # Pin just the independent initial-layout generator for a paired comparison.
+    default_rng = np.random.default_rng
+    monkeypatch.setattr(server.np.random, 'default_rng',
+                        lambda seed=None: default_rng(555 if seed is None else seed))
     seeds = iter([84, 118, 84, 118])
     monkeypatch.setattr(server.secrets, 'randbits', lambda bits: next(seeds))
     first = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()
@@ -141,3 +145,69 @@ def test_reject_incorrect_runner_estimate(monkeypatch, source):
                else dict(budget=1, max_budget=3))
     with pytest.raises(ValueError, match='alternative reward'):
         orchestrator.Orchestrator(Rules()).decide(range(13), **options)
+
+
+@pytest.mark.parametrize('failure', ['replace', 'raise'])
+def test_practice_scorer_cannot_change_the_submission(monkeypatch, failure):
+    game = app.start_round('Medium', 2, 84)
+    before = deepcopy(game)
+    actual = app.score_table
+
+    def faulty(hands, layouts, rules):
+        if failure == 'raise':
+            hands.reverse()
+            raise ValueError('Interrupted')
+        layouts[1] = app.arrange(hands[1], 'balanced', rules, np.random.default_rng(1))
+        return actual(hands, layouts, rules)
+
+    monkeypatch.setattr(app, 'score_table', faulty)
+    with pytest.raises(ValueError):
+        app.submit_round(game, game['initial'], load_rules())
+    assert game == before
+
+
+def test_duel_scorer_cannot_substitute_a_legal_player_layout(client, monkeypatch):
+    seeds = iter([84, 118])
+    monkeypatch.setattr(server.secrets, 'randbits', lambda bits: next(seeds))
+    game = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()
+    payload = dict(token=game['token'], rows=[[c['id'] for c in row] for row in game['rows']])
+    actual = server.score_duel
+
+    def faulty(hands, layouts, rules):
+        layouts[1] = server.arrange(hands[1], 'balanced', rules, np.random.default_rng(1))
+        return actual(hands, layouts, rules)
+
+    monkeypatch.setattr(server, 'score_duel', faulty)
+    rejected = client.post('/api/submit', json=payload)
+    assert rejected.status_code == 400
+    assert set(rejected.get_json()) == {'error'}
+
+
+def test_practice_bot_and_initial_policies_have_private_streams(monkeypatch):
+    import agents.opponent_simulator as simulator
+
+    actual = simulator.arrange
+    streams = []
+
+    def inspect(hand, policy, rules, rng):
+        streams.append(rng)
+        return actual(hand, policy, rules, rng)
+
+    monkeypatch.setattr(simulator, 'arrange', inspect)
+    app.start_round('Medium', 2, 84)
+    assert len({id(stream) for stream in streams}) == 3
+
+
+def test_public_initial_policy_does_not_receive_shuffle_state(client, monkeypatch):
+    rng = np.random.default_rng(84)
+    rng.permutation(104)
+    actual = server.arrange
+    seeds = iter([84, 118])
+    monkeypatch.setattr(server.secrets, 'randbits', lambda bits: next(seeds))
+
+    def inspect(hand, policy, rules, stream):
+        assert stream.bit_generator.state != rng.bit_generator.state
+        return actual(hand, policy, rules, stream)
+
+    monkeypatch.setattr(server, 'arrange', inspect)
+    assert client.post('/api/new', json={}).status_code == 200
