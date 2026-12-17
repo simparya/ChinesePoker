@@ -211,3 +211,17 @@ def test_public_initial_policy_does_not_receive_shuffle_state(client, monkeypatc
 
     monkeypatch.setattr(server, 'arrange', inspect)
     assert client.post('/api/new', json={}).status_code == 200
+
+
+def test_practice_reveal_detaches_caller_owned_rows():
+    game = app.start_round('Medium', 2, 84)
+    rules = load_rules()
+    rows = [list(row) for row in game['initial']]
+    app.submit_round(game, rows, rules)
+    revealed = deepcopy(game)
+
+    rows[0].clear()
+    rows.clear()
+
+    assert game == revealed
+    app.validate_state(game, rules, 4)

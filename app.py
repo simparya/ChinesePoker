@@ -1,4 +1,5 @@
 """Streamlit competition game: streamlit run app.py."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import time
@@ -65,7 +66,7 @@ def submit_round(game, proposed, rules):
     if game['revealed']:
         raise ValueError('Round already revealed')
     layouts = list(game['layouts'])
-    layouts[1] = proposed
+    layouts[1] = deepcopy(proposed)
     checked = checked_result(score_table, game['hands'], layouts, rules)
     game.update(layouts=layouts, score=checked, revealed=True)
 
