@@ -380,7 +380,7 @@ def clean_qa_scanners(scanners):
 
 def mypy_passed(result):
     return (isinstance(result, dict) and result.get('status') == 'passed'
-            and result.get('returncode') == 0)
+            and type(result.get('returncode')) is int and result['returncode'] == 0)
 
 
 def qa_check(run_dir, mode='daily'):

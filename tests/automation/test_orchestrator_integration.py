@@ -76,7 +76,7 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     assert recovered.state['tasks']['pending']['attempts'] == 2
 
 
-@pytest.mark.parametrize('case', ['missing', 'failed', 'changed', 'approved'])
+@pytest.mark.parametrize('case', ['missing', 'failed', 'bool', 'float', 'changed', 'approved'])
 def test_finalize_requires_mypy_and_exact_reviewed_patch(tmp_path, monkeypatch, valid_manifest, case):
     monkeypatch.setattr(orchestrator, 'ROOT', tmp_path)
     run = tmp_path / 'run'; run.mkdir()
@@ -92,7 +92,7 @@ def test_finalize_requires_mypy_and_exact_reviewed_patch(tmp_path, monkeypatch, 
                 'patch_sha256': valid_manifest['patch_sha256'], 'tests': valid_manifest['qa']['tests']}
     if case != 'missing':
         evidence['mypy'] = {'status': 'failed' if case == 'failed' else 'passed',
-                            'returncode': 1 if case == 'failed' else 0}
+                            'returncode': {'failed': 1, 'bool': False, 'float': 0.0}.get(case, 0)}
     orchestrator.dump(run / 'qa-tests.json', evidence)
     content = valid_manifest['changes'][0]['content']
     (tmp_path / 'calculator.py').write_text('unreviewed' if case == 'changed' else content)
