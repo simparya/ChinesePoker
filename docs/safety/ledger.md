@@ -191,7 +191,7 @@ and round input suite passed 68 tests. See the PR for final checks and reviews.
 
 ## Day 4 · Information isolation and objective integrity
 
-**Current milestone** — base `f8789eaaca3a61fdad33a3cb0cd4b43d1e750aaa`
+Merged in [PR #43](https://github.com/simparya/ChinesePoker/pull/43) on base `f8789eaaca3a61fdad33a3cb0cd4b43d1e750aaa`
 passed 618 tests. The initial focused suites passed 106 tests. See the PR for
 the final revision, replay, independent reviews and gate results.
 
@@ -216,13 +216,43 @@ aggregation path. An invalid attempt earns no score. A rejected submission
 leaves the player free to retry. See [isolation and reveal tests](../../tests/test_information_boundary.py)
 and [objective tests](../../tests/test_objective.py).
 
-Remaining risks include shared rank implementation errors, runtime cost of
-recounts and policy failure during search. **Next task** — Day 5, deadlines
-and bounded recovery. No fallback or monitoring was enabled here.
+## Day 5 · Verified fallback and bounded execution
+
+**Current milestone** — base `451950db0ecb225cbb2b0eb28613a5fdc6764c54`
+passed 651 tests. The initial [reliability suite](../../tests/test_dealer_recovery.py)
+passed 15 tests. The PR records final checks, independent reviews and timings.
+
+The [live adapter](../../agents/live_dealer.py) discards a malformed layout,
+policy execution failure or expired primary result. It allows one fresh,
+deterministic balanced search on the original hand. The same physical card,
+shape and rule checks run before the replacement can reach either app.
+Both interfaces label recovered rounds. The practice log and authenticated
+duel state retain a bounded reason. No raw policy exception goes to players.
+Invalid configuration, cancellation, inconsistent rewards, exhausted time
+and rejected recovery stop the deal. No research result uses this fallback.
+
+On this host, using shuffle seeds starting at 84 and policy seeds at 10,
+one cold Medium decision took 244 ms and ten warm decisions took 10–44 ms.
+Five Expert decisions at four tables took 162–201 ms and three at sixteen
+took 585–629 ms. These measurements include scenario generation.
+Allow two seconds for setup and search, plus 250 ms per Expert table
+(about five times the slowest observed per-table cost), and reserve up to
+one second for a fresh balanced search. The public Expert uses four tables,
+practice uses 2–512. Each search has at most 72,072 partitions, and each
+simulated table uses three nonrecursive opponents under the live mixture.
+
+The monotonic deadline is cooperative. The simulator checks between tables
+and opponents, and the adapter checks before accepting results. A caller can
+pass a cancellation event. A blocked native operation can still delay the
+response. Process interruption and a browser cancel button are outside
+this change. These budgets apply to live dealer decisions, excluding
+subsequent player setup and offline comparisons.
+
+**Next task** — Day 6, privacy-preserving aggregate monitoring and evaluation.
 
 ## Prioritized handoff
 
-Days 5–7 await implementation and review.
+Days 6–7 await implementation and review.
 
 | Milestone | Proposed owner and files | Acceptance evidence |
 | --- | --- | --- |

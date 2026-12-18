@@ -11,7 +11,7 @@ def load_runtime():
     """Import numerical libraries after the page shell can display progress/errors."""
     global validate_settings, validate_deal, validate_state, load_policy
     global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
-    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout, DealerObservation, checked_result
+    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, play_dealer, DealerObservation, checked_result
     import numpy as np
     import pandas as pd
     from game.inputs import validate_settings, validate_deal, validate_state
@@ -23,7 +23,7 @@ def load_runtime():
     from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
     from agents.monte_carlo_optimizer import optimize
     from agents.rule_distiller import choose
-    from agents.live_dealer import dealer_layout, DealerObservation
+    from agents.live_dealer import play_dealer, DealerObservation
     from game.objective import checked_result
 
 
@@ -51,11 +51,13 @@ def start_round(difficulty,budget,seed):
     observation=DealerObservation(hands[0],rules,difficulty,budget)
     # Reproducible practice decisions without exposing the shuffle seed or state.
     streams=[np.random.default_rng(sorted(hand)) for hand in hands]
-    dealer=dealer_layout(observation,streams[0],ROOT)
-    layouts=[dealer,None,arrange(hands[2],'balanced',rules,streams[2]),arrange(hands[3],'greedy',rules,streams[3])]
+    decision=play_dealer(observation,streams[0],ROOT)
+    layouts=[decision.layout,None,arrange(hands[2],'balanced',rules,streams[2]),arrange(hands[3],'greedy',rules,streams[3])]
     initial=arrange(hands[1],'random',rules,streams[1])
     state={'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
             'layouts':layouts,'initial':initial,'revealed':False,'comparison':None,'budget':budget}
+    if decision.fallback_reason:
+        state['fallback_reason']=decision.fallback_reason
     validate_state(state,rules,4)
     return state
 
@@ -107,6 +109,8 @@ def main():
         validate_state(game,rules,4)
     except ValueError:
         st.error('Round is invalid or rules changed. Start a new round.');return
+    if game.get('fallback_reason'):
+        st.warning('The requested dealer was unavailable. This round uses the balanced fallback.')
     st.caption(f"Round seed {game['seed']} | {game['difficulty']} dealer. Copy A/B identifies each physical card.")
     human=game['hands'][1]
     for j,row in enumerate(game['initial']):
@@ -140,7 +144,7 @@ def main():
         with (logdir/'games.jsonl').open('a',encoding='utf-8') as stream:
             stream.write(json.dumps({'seed':game['seed'],'difficulty':game['difficulty'],'rules':game['rules'],
                                      'hands':game['hands'],'layouts':game['layouts'],'score':game['score'],
-                                     'qualitative_only':True})+'\n')
+                                     'fallback_reason':game.get('fallback_reason'),'qualitative_only':True})+'\n')
         st.rerun()
     if not game['revealed']:
         st.info('AI cards and arrangements remain hidden until you submit. Your initial layout is random and legal; edit it to test your own ideas.');return

@@ -30,6 +30,8 @@ def broken_dealer(request, monkeypatch):
         # Correct row lengths, but the same physical card appears in every slot.
         policy = Mock(return_value=[[0] * size for size in (3, 5, 5)])
         monkeypatch.setattr(live_dealer, 'choose' if difficulty == 'Hard' else 'arrange', policy)
+    # A failed recovery must preserve the original no-publication guarantee.
+    monkeypatch.setattr(live_dealer, 'balanced_fallback', lambda *_: None)
     return difficulty, policy
 
 
@@ -58,6 +60,7 @@ def test_streamlit_rejected_deal_preserves_previous_game(monkeypatch):
     previous = deepcopy(app.session_state['game'])
 
     monkeypatch.setattr(live_dealer, 'arrange', lambda *args, **kwargs: None)
+    monkeypatch.setattr(live_dealer, 'balanced_fallback', lambda *_: None)
     app.sidebar.number_input[1].set_value(previous['seed'] + 1)
     app.sidebar.button[0].click().run()
     assert not app.exception

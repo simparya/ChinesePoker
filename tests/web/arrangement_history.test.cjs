@@ -468,3 +468,12 @@ test('the current dealer stays visible while choosing the next level and swappin
   await h.deal({...dealt(), difficulty: 'Hard'});
   assert.equal(h.elements.activeDealer.textContent, 'Hard dealer');
 });
+
+test('a recovered round identifies the balanced fallback until the next deal', async () => {
+  const h = harness();
+  await h.deal({...dealt(), difficulty: 'Expert', fallback: true});
+  assert.equal(h.elements.activeDealer.textContent, 'Balanced fallback');
+  assert.match(h.elements.status.textContent, /Balanced fallback/);
+  await h.deal({...dealt(), difficulty: 'Expert'});
+  assert.equal(h.elements.activeDealer.textContent, 'Expert dealer');
+});

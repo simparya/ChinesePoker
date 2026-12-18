@@ -7,9 +7,13 @@ from game.hand_ranking import rank
 from game.layout import valid
 
 
+class RewardMismatch(ValueError):
+    """A scoring contradiction must stop play, even if recovery time remains."""
+
+
 def sampled_wins(hand, rules, rows, sample):
     if not valid(hand, rows, rules):
-        raise ValueError('Cannot estimate a fouled layout')
+        raise RewardMismatch('Cannot estimate a fouled layout')
     strengths = [rank(row, rules) for row in rows]
     # Each table contains three opponents. Equality is a dealer win.
     return np.less_equal(sample, strengths)
@@ -24,10 +28,10 @@ def verify_estimate(hand, rules, decision, sample):
             or len(decision.per_row) != 3
             or any(not isclose(a, b, rel_tol=0, abs_tol=1e-12)
                    for a, b in zip(decision.per_row, rates))):
-        raise ValueError('Inconsistent sampled reward')
+        raise RewardMismatch('Inconsistent sampled reward')
     for alternative in decision.runners:
         other = sampled_wins(hand, rules, alternative['layout'], sample)
         if not isclose(alternative['expected_wins'], other.sum() / len(sample),
                        rel_tol=0, abs_tol=1e-12):
-            raise ValueError('Inconsistent alternative reward')
+            raise RewardMismatch('Inconsistent alternative reward')
     return decision

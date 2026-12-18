@@ -39,8 +39,8 @@ def test_practice_decision_ignores_hidden_cards_and_shuffle_state(monkeypatch, l
         seen.append((observation, deepcopy(rng.bit_generator.state)))
         return actual(observation, rng, root)
 
-    actual = live_dealer.dealer_layout
-    monkeypatch.setattr(live_dealer, 'dealer_layout', inspect)
+    actual = live_dealer.play_dealer
+    monkeypatch.setattr(live_dealer, 'play_dealer', inspect)
     a = app.start_round(level, 2, 45)
     b = app.start_round(level, 2, 81)
     assert seen[0] == seen[1]
@@ -58,7 +58,7 @@ def client(monkeypatch):
 
 
 def test_public_policy_cannot_advance_deal_stream(client, monkeypatch):
-    actual = server.dealer_layout
+    actual = server.play_dealer
     seeds = iter([84, 118, 84, 118])
     monkeypatch.setattr(server.secrets, 'randbits', lambda bits: next(seeds))
     first = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()
@@ -69,7 +69,7 @@ def test_public_policy_cannot_advance_deal_stream(client, monkeypatch):
         rng.random(777)
         return result
 
-    monkeypatch.setattr(server, 'dealer_layout', consume)
+    monkeypatch.setattr(server, 'play_dealer', consume)
     second = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()
     assert first['rows'] == second['rows']
 
@@ -117,7 +117,7 @@ def test_live_estimate_checked_against_separate_sample(monkeypatch):
     # The optimizer's private copy gives a sweep. The retained sample gives a shutout.
     from game.hand_ranking import BASE
     sample = np.tile([4 * BASE - 1, 9 * BASE - 1, 9 * BASE - 1], (2, 3, 1))
-    monkeypatch.setattr(live_dealer, 'scenarios', lambda *a: sample)
+    monkeypatch.setattr(live_dealer, 'scenarios', lambda *a, **kw: sample)
     actual = orchestrator.Orchestrator.decide
 
     def substitute(self, hand, **options):

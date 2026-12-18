@@ -9,7 +9,7 @@ from flask import Flask, jsonify, request, send_file
 from game.cards import label, validate_cards
 from game.hand_ranking import BASE, load_rules, rank, category
 from game.inputs import validate_deal, validate_difficulty, validate_state
-from agents.live_dealer import DealerObservation, dealer_layout
+from agents.live_dealer import DealerObservation, play_dealer
 from game.objective import checked_result
 from game.layout import valid, layout_feedback
 from agents.opponent_simulator import arrange
@@ -79,13 +79,18 @@ def new_round(difficulty):
     hands = [dealt[:13], dealt[13:]]
     validate_deal(hands, 2)
     observation = DealerObservation(hands[0], rules, difficulty, 4)
-    dealer = dealer_layout(observation, np.random.default_rng(secrets.randbits(128)), ROOT)
-    layouts = [dealer, None]
+    decision = play_dealer(observation, np.random.default_rng(secrets.randbits(128)), ROOT)
+    layouts = [decision.layout, None]
     initial = arrange(tuple(hands[1]), 'random', rules, np.random.default_rng())
     state = {'hands': hands, 'layouts': layouts, 'rules': rules.metadata(), 'difficulty': difficulty}
+    if decision.fallback_reason:
+        state['fallback_reason'] = decision.fallback_reason
     validate_state(state, rules, 2)
     token = key.encrypt(json.dumps(state).encode()).decode()
-    return jsonify(token=token, rows=cards(initial), difficulty=difficulty, rules=rules.metadata())
+    response = dict(token=token, rows=cards(initial), difficulty=difficulty, rules=rules.metadata())
+    if decision.fallback_reason:
+        response['fallback'] = True
+    return jsonify(response)
 
 def round_state(data):
     """Authenticate a round before checking the player's arrangement."""
