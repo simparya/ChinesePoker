@@ -1,8 +1,9 @@
 """Streamlit competition game: streamlit run app.py."""
 from copy import deepcopy
-from collections import deque
 import json
 from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import time
 import streamlit as st
 from game.cards import label
@@ -74,6 +75,28 @@ def submit_round(game, proposed, rules):
     game.update(layouts=layouts, score=checked, revealed=True)
 
 
+def flush_practice_logs(log, pending):
+    """Publish a whole batch only after the staged JSONL file closes cleanly."""
+    from filelock import FileLock
+
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(log) + '.lock', timeout=1), TemporaryDirectory(dir=log.parent) as folder:
+        staged = Path(folder) / log.name
+        with staged.open('xb') as stream:
+            try:
+                previous = log.open('rb')
+            except FileNotFoundError:
+                pass
+            else:
+                with previous:
+                    shutil.copyfileobj(previous, stream)
+            for record in pending:
+                stream.write(record)
+        staged.chmod(0o600)
+        staged.replace(log)
+        pending.clear()
+
+
 def main():
     st.set_page_config(page_title='Two-deck Chinese Poker',layout='wide',initial_sidebar_state='expanded')
     st.title('Chinese Poker: human vs. AI dealer')
@@ -90,15 +113,11 @@ def main():
         return
     # Keep verified records separate from the current game so a new deal
     # cannot discard an earlier unsaved reveal. Retry on each session rerun.
-    pending = st.session_state.setdefault('pending_game_logs', deque())
+    pending = st.session_state.setdefault('pending_game_logs', [])
     if pending:
         log = ROOT / 'outputs/human_games/games.jsonl'
         try:
-            log.parent.mkdir(parents=True, exist_ok=True)
-            while pending:
-                with log.open('a', encoding='utf-8') as stream:
-                    stream.write(pending[0])
-                pending.popleft()
+            flush_practice_logs(log, pending)
         except OSError:
             st.warning('Practice log unavailable. Unsaved rounds will retry while this session stays open.')
             st.button('Retry saving practice log')
@@ -157,7 +176,7 @@ def main():
             return
         record = {key: game[key] for key in ('seed', 'difficulty', 'rules', 'hands', 'layouts', 'score')}
         record.update(fallback_reason=game.get('fallback_reason'), qualitative_only=True)
-        pending.append(json.dumps(record) + '\n')
+        pending.append((json.dumps(record) + '\n').encode('utf-8'))
         st.rerun()
     if not game['revealed']:
         st.info('AI cards and arrangements remain hidden until you submit. Your initial layout is random and legal; edit it to test your own ideas.');return
