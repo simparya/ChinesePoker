@@ -189,3 +189,20 @@ def test_missing_expert_score_during_estimation_stops_play(observation, monkeypa
     with pytest.raises(DecisionRejected) as error:
         play(obs)
     assert error.value.reason == 'utility'
+
+
+@pytest.mark.parametrize('source,output', [
+    ('table_scores', None),
+    ('table_scores', np.array([9])),
+    ('utilities', (np.array([None]), None)),
+    ('utilities', None),
+])
+def test_unusable_scores_stop_before_optimizer_arithmetic(observation, monkeypatch, source, output):
+    from agents import monte_carlo_optimizer as optimizer
+
+    obs = live.DealerObservation(observation.hand, observation.rules, 'Expert', 2)
+    monkeypatch.setattr(optimizer, source, Mock(return_value=output))
+    monkeypatch.setattr(live, 'balanced_fallback', lambda *_: pytest.fail('unexpected fallback'))
+    with pytest.raises(DecisionRejected) as error:
+        play(obs)
+    assert error.value.reason == 'utility'
