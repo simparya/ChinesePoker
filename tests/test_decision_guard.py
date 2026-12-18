@@ -105,7 +105,7 @@ def test_single_table_and_adaptive_shortlist():
     ('row', 'utility'), ('runner', 'alternatives'),
 ])
 def test_apps_recheck_expert_summary(monkeypatch, decision, fault, reason):
-    from agents.live_dealer import dealer_layout
+    from agents.live_dealer import DealerObservation, dealer_layout
 
     changes = {
         'count': dict(candidate_count=6),
@@ -118,7 +118,7 @@ def test_apps_recheck_expert_summary(monkeypatch, decision, fault, reason):
     broken = replace(decision, **changes[fault])
     monkeypatch.setattr(orchestrator.Orchestrator, 'decide', lambda *a, **kw: broken)
     with pytest.raises(DecisionRejected) as error:
-        dealer_layout(HAND, Rules(), 'Expert', None, 2, None)
+        dealer_layout(DealerObservation(HAND, Rules(), 'Expert', 2), np.random.default_rng(4), None)
     assert error.value.reason == reason
 
 
@@ -143,13 +143,16 @@ def test_standard_error_must_match_table_scores(monkeypatch, decision):
 
 def test_row_totals_must_be_possible_across_tables(monkeypatch, decision):
     # A sweep and a shutout force every row to win exactly half its comparisons.
+    from game.hand_ranking import BASE
+    sample = SAMPLE.copy()
+    sample[0] = [4 * BASE - 1, 9 * BASE - 1, 9 * BASE - 1]
     result = replace(decision, table_wins=(0, 9), per_row=[.5] * 3, expected_wins=4.5,
                      standard_error=4.5, ci95=(0, 9),
-                     runners=[dict(r, expected_wins=4) for r in decision.runners])
+                     runners=[dict(r, expected_wins=4.5) for r in decision.runners])
     monkeypatch.setattr(orchestrator, 'optimize', lambda *a, **kw: result)
     agent = orchestrator.Orchestrator(Rules())
-    assert agent.decide(HAND, sampled=SAMPLE) == result
+    assert agent.decide(HAND, sampled=sample) == result
     result.per_row = [1, .5, 0]
     with pytest.raises(DecisionRejected) as error:
-        agent.decide(HAND, sampled=SAMPLE)
+        agent.decide(HAND, sampled=sample)
     assert error.value.reason == 'utility'

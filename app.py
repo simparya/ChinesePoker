@@ -1,4 +1,5 @@
 """Streamlit competition game: streamlit run app.py."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import time
@@ -10,7 +11,7 @@ def load_runtime():
     """Import numerical libraries after the page shell can display progress/errors."""
     global validate_settings, validate_deal, validate_state, load_policy
     global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
-    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout
+    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout, DealerObservation, checked_result
     import numpy as np
     import pandas as pd
     from game.inputs import validate_settings, validate_deal, validate_state
@@ -22,7 +23,8 @@ def load_runtime():
     from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
     from agents.monte_carlo_optimizer import optimize
     from agents.rule_distiller import choose
-    from agents.live_dealer import dealer_layout
+    from agents.live_dealer import dealer_layout, DealerObservation
+    from game.objective import checked_result
 
 
 ROOT=Path(__file__).resolve().parent
@@ -46,13 +48,27 @@ def start_round(difficulty,budget,seed):
     validate_settings(difficulty,budget,seed)
     rules=load_rules(ROOT/'config/rules.yaml');rng=np.random.default_rng(seed);hands=deal(rng)
     validate_deal(hands,4)
-    dealer=dealer_layout(hands[0],rules,difficulty,rng,budget,ROOT)
-    layouts=[dealer,None,arrange(hands[2],'balanced',rules,rng),arrange(hands[3],'greedy',rules,rng)]
-    initial=arrange(hands[1],'random',rules,rng)
+    observation=DealerObservation(hands[0],rules,difficulty,budget)
+    # Reproducible practice decisions without exposing the shuffle seed or state.
+    streams=[np.random.default_rng(sorted(hand)) for hand in hands]
+    dealer=dealer_layout(observation,streams[0],ROOT)
+    layouts=[dealer,None,arrange(hands[2],'balanced',rules,streams[2]),arrange(hands[3],'greedy',rules,streams[3])]
+    initial=arrange(hands[1],'random',rules,streams[1])
     state={'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
             'layouts':layouts,'initial':initial,'revealed':False,'comparison':None,'budget':budget}
     validate_state(state,rules,4)
     return state
+
+
+def submit_round(game, proposed, rules):
+    """Commit the reveal only after both the scorer and referee agree."""
+    validate_state(game, rules, 4)
+    if game['revealed']:
+        raise ValueError('Round already revealed')
+    layouts = list(game['layouts'])
+    layouts[1] = deepcopy(proposed)
+    checked = checked_result(score_table, game['hands'], layouts, rules)
+    game.update(layouts=layouts, score=checked, revealed=True)
 
 
 def main():
@@ -115,8 +131,11 @@ def main():
     legal=valid(human,proposed,rules)
     if not legal:st.warning('Fouled proposal: use 3/5/5 cards, front <= middle <= back, and the configured duplicate/five-of-a-kind conventions.')
     if not game['revealed'] and st.button('Submit arrangement',disabled=not legal):
-        game['layouts'][1]=proposed;game['revealed']=True
-        game['score']=score_table(game['hands'],game['layouts'],rules)
+        try:
+            submit_round(game, proposed, rules)
+        except ValueError:
+            st.error('Could not verify this round. No result was recorded.')
+            return
         logdir=ROOT/'outputs/human_games';logdir.mkdir(parents=True,exist_ok=True)
         with (logdir/'games.jsonl').open('a',encoding='utf-8') as stream:
             stream.write(json.dumps({'seed':game['seed'],'difficulty':game['difficulty'],'rules':game['rules'],
@@ -151,13 +170,14 @@ def main():
         with st.spinner('Comparing legal layouts on common scenarios...'):
             rng=np.random.default_rng(game['seed']+1000000);layouts=enumerate_layouts(game['hands'][0],rules)
             sample=scenarios(layouts.hand,rules,DEFAULT_MIXTURE,rng,game['budget'])
-            full=optimize(layouts,DEFAULT_MIXTURE,rng,sampled=sample)
+            from agents.reward import sampled_wins, verify_estimate
+            full=optimize(layouts,DEFAULT_MIXTURE,rng,sampled=sample.copy())
+            verify_estimate(game['hands'][0],rules,full,sample)
             result=[{'policy':'Full optimizer','estimated_rows_won':full.expected_wins,'decision_seconds':full.seconds,'layout':full.layout}]
-            from agents.monte_carlo_optimizer import table_scores
             for name,model in models.items():
                 started=time.perf_counter();rows=choose(layouts,model)
-                strengths=np.array([rank(row,rules) for row in rows])
-                result.append({'policy':name,'estimated_rows_won':float(table_scores(strengths,sample).mean()),
+                wins=sampled_wins(game['hands'][0],rules,rows,sample)
+                result.append({'policy':name,'estimated_rows_won':float(wins.sum()/len(sample)),
                                'decision_seconds':time.perf_counter()-started,'layout':rows})
             game['comparison']=result
     if game['comparison'] is not None:st.dataframe(pd.DataFrame(game['comparison']),hide_index=True)
