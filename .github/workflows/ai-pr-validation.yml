@@ -26,12 +26,16 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - name: Install application, test and coverage dependencies
-        run: python -m pip install -r requirements.txt 'coverage>=7.6,<8'
+      - name: Install application, development and coverage dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt 'coverage>=7.6,<8'
       - name: Set up Node.js for browser interaction tests
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Run Ruff
+        run: python -m ruff check .
+      - name: Run mypy
+        run: python -m mypy
       - name: Run named application and automation test cases
         shell: bash
         run: |

@@ -20,12 +20,28 @@ def test_physical_composition():
     assert all(sum(c%52==face for c in DECK)==2 for face in range(52))
     for c in DECK:
         assert parse(label(c))==c
-    with pytest.raises(ValueError): validate_cards([0,0])
-    with pytest.raises(ValueError): validate_cards([104])
     for seed in range(10):
         hands=deal(np.random.default_rng(seed))
         validate_cards([c for h in hands for c in h],52)
         assert all(len(h)==13 for h in hands)
+
+
+def test_card_generator_normalizes_numpy_integers():
+    cards = validate_cards((np.int64(c) for c in (0, 52, 103)), size=3)
+    assert cards == (0, 52, 103)
+    assert all(type(card) is int for card in cards)
+    assert label(np.int64(103)) == 'As-B'
+
+
+@pytest.mark.parametrize('cards', [None, [True], [False], [1.0], ['1'], [-1], [104], [0, 0]])
+def test_invalid_physical_cards(cards):
+    with pytest.raises(ValueError):
+        validate_cards(cards)
+
+
+def test_wrong_card_count():
+    with pytest.raises(ValueError):
+        validate_cards([0, 52], size=3)
 
 
 def test_exact_all_72072_partitions():
