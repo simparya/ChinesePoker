@@ -14,7 +14,8 @@ from .monte_carlo_optimizer import Decision
 # measurements must never override the checks below or change the chosen rows.
 HARD = frozenset({'schema', 'shape', 'card', 'ownership', 'legality', 'partition',
                   'candidates', 'workload', 'utility', 'diagnostics', 'alternatives',
-                  'policy_failure', 'cancelled', 'deadline', 'primary_timeout', 'fallback_failed'})
+                  'policy_failure', 'cancelled', 'deadline', 'primary_timeout', 'fallback_failed',
+                  'internal_error'})
 SOFT = frozenset({'expected_wins', 'efficiency', 'diversity'})
 MONITOR = frozenset({'outcome', 'reason', 'seconds', 'scenarios', 'candidate_count'})
 

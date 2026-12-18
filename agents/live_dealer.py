@@ -8,8 +8,9 @@ from game.cards import validate_cards
 from game.inputs import validate_difficulty
 from game.layout import enumerate_layouts
 from .decision_guard import DecisionRejected, verified_layout, verified_decision
-from .opponent_simulator import arrange, bounded_count, scenarios, DEFAULT_MIXTURE
-from .reward import RewardMismatch, verify_estimate
+from .opponent_simulator import arrange, bounded_count, scenarios, validate_workload, DEFAULT_MIXTURE
+from .monte_carlo_optimizer import validate_sample
+from .reward import FouledProposal, RewardMismatch, verify_estimate
 from .tradeoff_evaluator import recipe_index
 from .orchestrator import Orchestrator
 from .policy_artifact import load_policy
@@ -32,6 +33,24 @@ class DealerObservation:
         object.__setattr__(self, 'budget', bounded_count(self.budget, 'Scenario budget'))
 
 
+def _expert_sample(hand, rules, rng, budget, checkpoint):
+    """Keep trusted input failures distinct from recoverable policy failures."""
+    try:
+        names, _ = validate_workload(DEFAULT_MIXTURE, budget, 4)
+        if 'mc' in names:
+            raise DecisionRejected('workload')
+        generated = scenarios(tuple(sorted(hand)), rules, DEFAULT_MIXTURE, rng, budget,
+                              checkpoint=checkpoint)
+        sample = validate_sample(generated, rules)
+        if len(sample) != budget:
+            raise DecisionRejected('workload')
+        return sample
+    except DecisionRejected:
+        raise
+    except (ValueError, TypeError, ArithmeticError, LookupError, AttributeError):
+        raise DecisionRejected('workload') from None
+
+
 def dealer_layout(observation, rng, root, *, checkpoint=lambda: None):
     original, rules = observation.hand, observation.rules
     difficulty, budget = observation.difficulty, observation.budget
@@ -40,8 +59,7 @@ def dealer_layout(observation, rng, root, *, checkpoint=lambda: None):
         checkpoint()
         if difficulty == 'Expert':
             # The referee retains the hypothetical ranks for an independent recount.
-            sample = scenarios(tuple(sorted(original)), rules, DEFAULT_MIXTURE, rng, budget,
-                               checkpoint=checkpoint)
+            sample = _expert_sample(original, rules, rng, budget, checkpoint)
             checkpoint()
             result = Orchestrator(rules).decide(original, sampled=sample.copy(), budget=budget)
             # Live Expert always searches every legal layout. Verify that count
@@ -60,6 +78,8 @@ def dealer_layout(observation, rng, root, *, checkpoint=lambda: None):
         return verified_layout(original, rules, proposal)
     except DecisionRejected:
         raise
+    except FouledProposal:
+        raise DecisionRejected('legality') from None
     except RewardMismatch:
         raise DecisionRejected('utility') from None
     except CancelledError:
@@ -118,6 +138,9 @@ def play_dealer(observation, rng, root, *, cancel=None):
         if error.reason not in RECOVERABLE:
             raise
         reason = error.reason
+    except Exception:
+        # Unexpected failures are terminal. Never display implementation details.
+        raise DecisionRejected('internal_error') from None
 
     deadline = min(deadline, monotonic() + RECOVERY_SECONDS)
     checkpoint(recovering=True)
@@ -125,7 +148,7 @@ def play_dealer(observation, rng, root, *, cancel=None):
         rows = verified_layout(hand, rules, balanced_fallback(hand, rules))
     except CancelledError:
         raise DecisionRejected('cancelled') from None
-    except (ValueError, TypeError, ArithmeticError, LookupError, AttributeError, RuntimeError, OSError):
+    except Exception:
         raise DecisionRejected('fallback_failed') from None
     checkpoint(recovering=True)
     return LiveDecision(rows, reason)

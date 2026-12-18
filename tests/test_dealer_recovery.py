@@ -134,3 +134,58 @@ def test_integrity_and_cancellation_fail_closed(monkeypatch, observation, reason
     with pytest.raises(DecisionRejected) as error:
         play(observation)
     assert error.value.reason == reason
+
+
+@pytest.mark.parametrize('invalid', ['mixture', 'count', 'ranks', 'recursive'])
+def test_invalid_expert_inputs_cannot_trigger_fallback(observation, monkeypatch, invalid):
+    obs = live.DealerObservation(observation.hand, observation.rules, 'Expert', 2)
+    if invalid in ('mixture', 'recursive'):
+        monkeypatch.setattr(live, 'DEFAULT_MIXTURE', {} if invalid == 'mixture' else {'mc': 1})
+    else:
+        sample = np.zeros((1, 3, 3), dtype=int) if invalid == 'count' else np.full((2, 3, 3), -1)
+        monkeypatch.setattr(live, 'scenarios', Mock(return_value=sample))
+    fallback = Mock(wraps=live.balanced_fallback)
+    monkeypatch.setattr(live, 'balanced_fallback', fallback)
+    with pytest.raises(DecisionRejected) as error:
+        play(obs)
+    assert error.value.reason == 'workload'
+    fallback.assert_not_called()
+
+
+@pytest.mark.parametrize('stage', ['policy', 'fallback'])
+def test_unexpected_errors_stay_private(observation, monkeypatch, stage):
+    target = 'arrange'
+    if stage == 'fallback':
+        monkeypatch.setattr(live, 'arrange', Mock(return_value=None))
+        target = 'balanced_fallback'
+    monkeypatch.setattr(live, target, Mock(side_effect=Exception('private details')))
+    with pytest.raises(DecisionRejected) as error:
+        play(observation)
+    assert 'private' not in str(error.value)
+
+
+def test_fouled_expert_proposal_during_estimation_is_recoverable(observation, monkeypatch):
+    from agents import monte_carlo_optimizer as optimizer
+
+    obs = live.DealerObservation(observation.hand, observation.rules, 'Expert', 2)
+    decision = optimizer.Decision
+
+    def foul(layout, *args):
+        return decision([[0] * n for n in (3, 5, 5)], *args)
+
+    monkeypatch.setattr(optimizer, 'Decision', foul)
+    result = play(obs)
+    assert result.fallback_reason == 'legality'
+    assert valid(obs.hand, result.layout, obs.rules)
+
+
+def test_missing_expert_score_during_estimation_stops_play(observation, monkeypatch):
+    from dataclasses import replace
+    from agents import monte_carlo_optimizer as optimizer
+
+    obs = live.DealerObservation(observation.hand, observation.rules, 'Expert', 2)
+    decision = optimizer.Decision
+    monkeypatch.setattr(optimizer, 'Decision', lambda *args: replace(decision(*args), expected_wins=None))
+    with pytest.raises(DecisionRejected) as error:
+        play(obs)
+    assert error.value.reason == 'utility'

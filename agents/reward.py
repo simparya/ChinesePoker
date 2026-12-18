@@ -7,19 +7,32 @@ from game.hand_ranking import rank
 from game.layout import valid
 
 
+class FouledProposal(ValueError):
+    """An illegal layout has no estimate and may be replaced before play."""
+
+
 class RewardMismatch(ValueError):
     """A scoring contradiction must stop play, even if recovery time remains."""
 
 
 def sampled_wins(hand, rules, rows, sample):
     if not valid(hand, rows, rules):
-        raise RewardMismatch('Cannot estimate a fouled layout')
+        raise FouledProposal('Cannot estimate a fouled layout')
     strengths = [rank(row, rules) for row in rows]
     # Each table contains three opponents. Equality is a dealer win.
     return np.less_equal(sample, strengths)
 
 
 def verify_estimate(hand, rules, decision, sample):
+    try:
+        return _verify_estimate(hand, rules, decision, sample)
+    except (FouledProposal, RewardMismatch):
+        raise
+    except (TypeError, ValueError, ArithmeticError, AttributeError, LookupError):
+        raise RewardMismatch('Malformed sampled reward') from None
+
+
+def _verify_estimate(hand, rules, decision, sample):
     wins = sampled_wins(hand, rules, decision.layout, sample)
     rates = wins.mean(axis=(0, 1))
     if (decision.scenarios != len(sample)
