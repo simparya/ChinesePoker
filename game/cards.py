@@ -1,6 +1,7 @@
 """Physical IDs 0..103; each face occurs exactly twice, copies A and B."""
 from collections.abc import Iterable
 from numbers import Integral
+from operator import le
 from typing import SupportsIndex
 
 RANKS = '23456789TJQKA'
@@ -13,7 +14,10 @@ def validate_cards(cards: Iterable[SupportsIndex], size: int | None = None) -> t
         cards = tuple(cards)
     except TypeError as exc:
         raise ValueError('Expected physical cards') from exc
-    if any(not isinstance(c, Integral) or isinstance(c, bool) or c < 0 or not c < 104 for c in cards):
+    if any(
+        not isinstance(c, Integral) or isinstance(c, bool) or not (le(0, c) and c < 104)
+        for c in cards
+    ):
         raise ValueError('Physical card IDs must be integers 0..103')
     if (size is not None and len(cards) != size) or len(set(cards)) != len(cards):
         raise ValueError('Wrong card count or repeated physical card')

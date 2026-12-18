@@ -39,6 +39,15 @@ def test_invalid_physical_cards(cards):
         validate_cards(cards)
 
 
+def test_negative_card_with_custom_less_than():
+    class Magnitude(int):
+        def __lt__(self, other):
+            return abs(self) < other
+
+    with pytest.raises(ValueError):
+        validate_cards([Magnitude(-1)])
+
+
 def test_wrong_card_count():
     with pytest.raises(ValueError):
         validate_cards([0, 52], size=3)
