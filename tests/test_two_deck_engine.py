@@ -7,6 +7,7 @@ from game.deck import deal
 from game.hand_ranking import Rules, rank, BASE
 from game.layout import partitions, enumerate_layouts, layout_feedback, valid
 from game.scoring import score_table
+from game.objective import verify_score
 from agents.opponent_simulator import arrange
 from agents.monte_carlo_optimizer import optimize, utilities
 
@@ -115,6 +116,42 @@ def test_layout_ranks_the_same_ids_it_checked():
         candidate = ((card, 49, 10), *rows[1:])
         assert check(hand, candidate) == check(hand, rows)
         assert card.calls == 1
+
+
+def test_reported_lengths_cannot_repartition_rows():
+    class Front(tuple):
+        def __len__(self):
+            return 3
+
+    class Middle(tuple):
+        def __len__(self):
+            return 5
+
+    hand = (0, 5, 10, 12, 13, 18, 23, 28, 32, 33, 34, 38, 41)
+    rows = (Front(hand[:2]), Middle(hand[2:8]), hand[8:])
+    assert not valid(hand, rows)
+    assert layout_feedback(hand, rows)[0]
+
+
+@pytest.mark.parametrize('players', [2, 4])
+def test_score_uses_only_validated_card_values(players):
+    from public_web.server import score_duel
+
+    class Alternating(np.int64):
+        def __index__(self):
+            self.calls = getattr(self, 'calls', 0) + 1
+            return 0 if self.calls % 2 else 48
+
+    hands = [tuple(range(i, i + 13)) for i in range(0, players * 13, 13)]
+    rows = [list(map(list, enumerate_layouts(h).layout(0))) for h in hands]
+    score = score_duel if players == 2 else score_table
+    expected = score(hands, rows, Rules())
+    rows[0][0][0] = Alternating(0)
+    assert score(hands, rows, Rules()) == expected
+    assert rows[0][0][0].calls == 1
+    rows[0][0][0] = Alternating(0)
+    assert verify_score(hands, rows, Rules(), expected) == expected
+    assert rows[0][0][0].calls == 1
 
 
 def test_wrong_card_count():

@@ -59,6 +59,7 @@ def enumerate_layouts(hand, rules=Rules()):
 def valid(hand, rows, rules=Rules()):
     try:
         hand = validate_cards(hand, 13)
+        rows = tuple(tuple(row) for row in rows)
         if len(rows) != 3 or tuple(map(len, rows)) != (3, 5, 5):
             return False
         flat = validate_cards([c for row in rows for c in row], 13)
@@ -79,6 +80,7 @@ def layout_feedback(hand, rows, rules=Rules()):
     except (ValueError, TypeError):
         return ['The dealt hand must contain 13 distinct physical cards.'], []
     try:
+        rows = tuple(tuple(row) for row in rows)
         if len(rows) != 3:
             return ['Use exactly three rows: Front, Middle and Back.'], []
         sizes = tuple(map(len, rows))
