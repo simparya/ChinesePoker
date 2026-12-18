@@ -5,7 +5,7 @@ import pytest
 from game.cards import DECK, label, parse, validate_cards
 from game.deck import deal
 from game.hand_ranking import Rules, rank, BASE
-from game.layout import partitions, enumerate_layouts, valid
+from game.layout import partitions, enumerate_layouts, layout_feedback, valid
 from game.scoring import score_table
 from agents.opponent_simulator import arrange
 from agents.monte_carlo_optimizer import optimize, utilities
@@ -99,6 +99,22 @@ def test_layout_compares_normalized_dealt_ids():
     hand = sum(rows, ())
     assert valid(hand, rows)
     assert not valid((MimicsZero(1), *hand[1:]), rows)
+
+
+def test_layout_ranks_the_same_ids_it_checked():
+    class ChangingIndex(np.int64):
+        def __index__(self):
+            self.calls = getattr(self, 'calls', 0) + 1
+            return int(self) if self.calls == 1 else 0
+
+    rows = ((48, 49, 10), (12, 13, 18, 23, 28), (32, 33, 34, 38, 41))
+    hand = sum(rows, ())
+    # A pair of aces in front beats the middle pair of fives.
+    for check in (valid, layout_feedback):
+        card = ChangingIndex(48)
+        candidate = ((card, 49, 10), *rows[1:])
+        assert check(hand, candidate) == check(hand, rows)
+        assert card.calls == 1
 
 
 def test_wrong_card_count():
