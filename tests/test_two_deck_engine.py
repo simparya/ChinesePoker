@@ -1,4 +1,5 @@
 from itertools import combinations
+from numbers import Integral
 import numpy as np
 import pytest
 from game.cards import DECK, label, parse, validate_cards
@@ -46,6 +47,44 @@ def test_negative_card_with_custom_less_than():
 
     with pytest.raises(ValueError):
         validate_cards([Magnitude(-1)])
+
+
+@pytest.mark.parametrize('card', [-1, 104])
+def test_card_bounds_ignore_subclass_comparisons(card):
+    class AlwaysInRange(int):
+        def __ge__(self, other):
+            return True
+
+        def __lt__(self, other):
+            return True
+
+    with pytest.raises(ValueError):
+        validate_cards([AlwaysInRange(card)])
+
+
+def test_card_identity_uses_integer_index_for_labels_and_duplicates():
+    class Misleading(int):
+        def __int__(self):
+            return 200
+
+        def __hash__(self):
+            return 200
+
+    card = Misleading(5)
+    ids = validate_cards([card])
+    assert ids == (5,) and type(ids[0]) is int
+    assert label(card) == '3d-A'
+    with pytest.raises(ValueError, match='repeated physical card'):
+        validate_cards([card, 5])
+
+
+def test_integral_without_index_is_rejected():
+    @Integral.register
+    class MissingIndex:
+        pass
+
+    with pytest.raises(ValueError, match='Physical card IDs'):
+        validate_cards([MissingIndex()])
 
 
 def test_wrong_card_count():

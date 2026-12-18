@@ -1,7 +1,7 @@
 """Physical IDs 0..103; each face occurs exactly twice, copies A and B."""
 from collections.abc import Iterable
 from numbers import Integral
-from operator import le
+from operator import index
 from typing import SupportsIndex
 
 RANKS = '23456789TJQKA'
@@ -11,17 +11,21 @@ DECK = tuple(range(104))
 
 def validate_cards(cards: Iterable[SupportsIndex], size: int | None = None) -> tuple[int, ...]:
     try:
-        cards = tuple(cards)
+        raw = tuple(cards)
     except TypeError as exc:
         raise ValueError('Expected physical cards') from exc
-    if any(
-        not isinstance(c, Integral) or isinstance(c, bool) or not (le(0, c) and c < 104)
-        for c in cards
-    ):
-        raise ValueError('Physical card IDs must be integers 0..103')
-    if (size is not None and len(cards) != size) or len(set(cards)) != len(cards):
+    invalid_id = 'Physical card IDs must be integers 0..103'
+    if any(not isinstance(c, Integral) or isinstance(c, bool) for c in raw):
+        raise ValueError(invalid_id)
+    try:
+        ids = tuple(index(c) for c in raw)
+    except TypeError as exc:
+        raise ValueError(invalid_id) from exc
+    if any(not 0 <= c < 104 for c in ids):
+        raise ValueError(invalid_id)
+    if (size is not None and len(ids) != size) or len(set(ids)) != len(ids):
         raise ValueError('Wrong card count or repeated physical card')
-    return tuple(int(c) for c in cards)
+    return ids
 
 
 def label(card: SupportsIndex) -> str:
