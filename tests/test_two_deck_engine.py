@@ -87,6 +87,20 @@ def test_integral_without_index_is_rejected():
         validate_cards([MissingIndex()])
 
 
+def test_layout_compares_normalized_dealt_ids():
+    class MimicsZero(int):
+        def __hash__(self):
+            return 0
+
+        def __eq__(self, other):
+            return other == 0
+
+    rows = ((0, 5, 10), (12, 13, 18, 23, 28), (32, 33, 34, 38, 41))
+    hand = sum(rows, ())
+    assert valid(hand, rows)
+    assert not valid((MimicsZero(1), *hand[1:]), rows)
+
+
 def test_wrong_card_count():
     with pytest.raises(ValueError):
         validate_cards([0, 52], size=3)

@@ -58,7 +58,7 @@ def enumerate_layouts(hand, rules=Rules()):
 
 def valid(hand, rows, rules=Rules()):
     try:
-        validate_cards(hand, 13)
+        hand = validate_cards(hand, 13)
         if len(rows) != 3 or tuple(map(len, rows)) != (3, 5, 5):
             return False
         flat = validate_cards([c for row in rows for c in row], 13)
