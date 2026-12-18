@@ -33,9 +33,9 @@ jobs:
         with:
           node-version: '22'
       - name: Run Ruff
-        run: python -m ruff check .
+        run: python -I -m ruff check --config pyproject.toml .
       - name: Run mypy
-        run: python -m mypy
+        run: python -I -m mypy --config-file pyproject.toml
       - name: Run named application and automation test cases
         shell: bash
         run: |

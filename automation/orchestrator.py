@@ -378,15 +378,21 @@ def clean_qa_scanners(scanners):
     )
 
 
+def mypy_passed(result):
+    return (isinstance(result, dict) and result.get('status') == 'passed'
+            and result.get('returncode') == 0)
+
+
 def qa_check(run_dir, mode='daily'):
     import sys
-    from .qa_gate import completed_tests, run_gate
+    from .qa_gate import completed_tests, run_gate, run_mypy
     from .security_scan import scan
     (run_dir / 'qa-tests.json').unlink(missing_ok=True)
     (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     # Never accept commands proposed by the coding agent for the trusted QA gate.
     targets = sorted(p.as_posix() for p in (ROOT / 'tests').rglob('test_*.py'))
     command = [sys.executable, '-m', 'pytest', *[str(Path(p).relative_to(ROOT)) for p in targets], '-q']
+    mypy = run_mypy(ROOT)
     results = [execute_test(command, ROOT, timeout=600)]
     change_list = read(run_dir / 'changes.json')
     quality = run_gate(ROOT, mode)
@@ -394,8 +400,9 @@ def qa_check(run_dir, mode='daily'):
     tests_passed = bool(targets) and all(r['returncode'] == 0 and completed_tests(r['output']) for r in results)
     value = {'patch_sha256': patch_digest(change_list),
              'tests': [{key: r[key] for key in ('command', 'returncode')} for r in results],
-             'quality_gate': quality, 'scanners': scanners,
-             'passed': tests_passed and quality['passed'] and clean_qa_scanners(scanners)}
+             'quality_gate': quality, 'mypy': mypy, 'scanners': scanners,
+             'passed': (tests_passed and quality['passed'] and mypy_passed(mypy)
+                        and clean_qa_scanners(scanners))}
     dump(run_dir / 'qa-tests.json', value)
     return value
 
@@ -409,6 +416,7 @@ def finalize(run_dir):
     change_list = read(run_dir / 'changes.json', [])
     approved = (review['status'] == 'ok' and not review['findings'] and tests.get('passed') is True
                 and tests.get('quality_gate', {}).get('passed') is True
+                and mypy_passed(tests.get('mypy'))
                 and clean_qa_scanners(tests.get('scanners', {})))
     if not approved or tests.get('patch_sha256') != patch_digest(change_list):
         if task:
@@ -422,7 +430,7 @@ def finalize(run_dir):
     if task.get('issue_number'):
         body += f'\n\nFixes #{task["issue_number"]}'
     body += ('\n\n## Internal QA\n\n'
-             '- Independent review, full pytest suite, and both security scans passed.\n'
+             '- Independent review, mypy, full pytest suite, and both security scans passed.\n'
              f'- Reviewed patch SHA-256: `{tests["patch_sha256"]}`.')
     for check in tests['quality_gate'].get('checks', []):
         body += f'\n- {check["name"]}: {check["status"]}'

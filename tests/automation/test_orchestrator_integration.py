@@ -76,7 +76,8 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     assert recovered.state['tasks']['pending']['attempts'] == 2
 
 
-def test_qa_finalize_refuses_patch_changed_after_review(tmp_path, monkeypatch, valid_manifest):
+@pytest.mark.parametrize('case', ['missing', 'failed', 'changed', 'approved'])
+def test_finalize_requires_mypy_and_exact_reviewed_patch(tmp_path, monkeypatch, valid_manifest, case):
     monkeypatch.setattr(orchestrator, 'ROOT', tmp_path)
     run = tmp_path / 'run'; run.mkdir()
     task = {'task_id': 'fix-17', 'branch': valid_manifest['branch'], 'title': valid_manifest['title'],
@@ -86,14 +87,21 @@ def test_qa_finalize_refuses_patch_changed_after_review(tmp_path, monkeypatch, v
     orchestrator.dump(run / 'changes.json', valid_manifest['changes'])
     orchestrator.dump(run / 'outputs/qa-reviewer.json', {'agent': 'qa-reviewer', 'status': 'ok',
         'summary': 'Controlled separate review fixture approved.', 'findings': [], 'features': [], 'task': None})
-    orchestrator.dump(run / 'qa-tests.json', {'passed': True, 'quality_gate': {'passed': True},
-        'scanners': {name: {'status': 'completed', 'findings': 0} for name in ('dependencies', 'static')},
-        'patch_sha256': valid_manifest['patch_sha256'],
-                                           'tests': valid_manifest['qa']['tests']})
-    (tmp_path / 'calculator.py').write_text('print("unreviewed modification")\n')
-    with pytest.raises(ValueError, match='differs'):
+    evidence = {'passed': True, 'quality_gate': {'passed': True},
+                'scanners': {name: {'status': 'completed', 'findings': 0} for name in ('dependencies', 'static')},
+                'patch_sha256': valid_manifest['patch_sha256'], 'tests': valid_manifest['qa']['tests']}
+    if case != 'missing':
+        evidence['mypy'] = {'status': 'failed' if case == 'failed' else 'passed',
+                            'returncode': 1 if case == 'failed' else 0}
+    orchestrator.dump(run / 'qa-tests.json', evidence)
+    content = valid_manifest['changes'][0]['content']
+    (tmp_path / 'calculator.py').write_text('unreviewed' if case == 'changed' else content)
+    if case == 'changed':
+        with pytest.raises(ValueError, match='differs'):
+            orchestrator.finalize(run)
+    else:
         orchestrator.finalize(run)
-    assert not (run / 'pr-manifest.json').exists()
+    assert (run / 'pr-manifest.json').exists() == (case == 'approved')
 
 
 def test_restore_ignores_state_artifacts_from_untrusted_branch(tmp_path, monkeypatch):

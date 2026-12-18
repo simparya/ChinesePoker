@@ -35,7 +35,7 @@ def completed_tests(output, *, tap=False):
     return bool(summaries) and not re.search(r'\b\d+ (?:deselected|skipped|failed|errors?|xfailed|xpassed)\b', summaries[-1])
 
 
-def _run(name, command, root, timeout=180, *, verbose=False):
+def _run(name, command, root, timeout=180, *, verbose=False, require_test_summary=True):
     started = monotonic()
     environment = isolated_environment()
     environment.pop('OPENAI_API_KEY', None)
@@ -57,12 +57,17 @@ def _run(name, command, root, timeout=180, *, verbose=False):
             tail = output.read().decode(errors='replace')
             if verbose:
                 print(tail, end='', flush=True)
-        if code == 0 and not completed_tests(tail, tap='--test-reporter=tap' in command):
+        if require_test_summary and code == 0 and not completed_tests(tail, tap='--test-reporter=tap' in command):
             code = 1
         status = 'passed' if code == 0 else 'failed'
     except OSError:
         code, status = None, 'unavailable'
     return _result(name, status, code, command, round(monotonic() - started, 3))
+
+
+def run_mypy(root):
+    command = [sys.executable, '-I', '-m', 'mypy', '--config-file', 'pyproject.toml']
+    return _run('mypy', command, root, require_test_summary=False)
 
 
 def run_gate(root, mode='daily', *, verbose=False):

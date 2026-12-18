@@ -192,8 +192,8 @@ Install Node.js 22 for the browser checks.
 
 ```sh
 python -m pip install -r requirements.txt -r requirements-dev.txt -r automation/security-requirements.txt
-python -m ruff check .
-python -m mypy
+python -I -m ruff check --config pyproject.toml .
+python -I -m mypy --config-file pyproject.toml
 python -m pytest -q
 python -m automation.qa_gate --mode weekly
 ```

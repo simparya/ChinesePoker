@@ -96,3 +96,19 @@ def test_dynamic_model_timeout_and_call_ceiling_are_validated_before_execution(t
         result, output = execute(mode, minimum, 10)
         assert result.returncode == 0 and 'ready=true' in output
         assert 'agent_timeout_minutes=10' in output
+
+
+def test_static_checks_use_explicit_policy_before_tests_and_draft_approval():
+    steps = workflow('ai-pr-validation.yml')['jobs']['validate']['steps']
+    commands = [step.get('run', '') for step in steps]
+    pytest_index = next(i for i, cmd in enumerate(commands) if '-m pytest' in cmd)
+    for cmd in ('python -I -m ruff check --config pyproject.toml .',
+                'python -I -m mypy --config-file pyproject.toml'):
+        index = commands.index(cmd)
+        assert index < pytest_index and not steps[index].get('continue-on-error')
+    for name in ('ai-budget.yml', 'ai-engineering.yml'):
+        commands = [step.get('run', '') for step in workflow(name)['jobs']['qa']['steps']]
+        install = next(i for i, cmd in enumerate(commands) if '-r requirements-dev.txt' in cmd)
+        check = next(i for i, cmd in enumerate(commands) if 'orchestrator qa-check' in cmd)
+        finalize = next(i for i, cmd in enumerate(commands) if 'orchestrator finalize' in cmd)
+        assert install < check < finalize

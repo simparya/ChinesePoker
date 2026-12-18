@@ -74,7 +74,8 @@ def test_runner_reports_unavailable_and_timeout(tmp_path):
     assert timed_out['returncode'] == 124
 
 
-def test_qa_unavailable_scanner_removes_stale_manifest(tmp_path, monkeypatch):
+@pytest.mark.parametrize('scanner,code', [('unavailable', 0), ('completed', 1), ('completed', 0)])
+def test_qa_requires_mypy_and_scanners_and_removes_stale_manifest(tmp_path, monkeypatch, scanner, code):
     run = tmp_path / 'run'
     run.mkdir()
     tests = tmp_path / 'tests'
@@ -86,13 +87,22 @@ def test_qa_unavailable_scanner_removes_stale_manifest(tmp_path, monkeypatch):
     monkeypatch.setattr(orchestrator, 'execute_test',
                         lambda command, root, timeout: {'command': command, 'returncode': 0,
                                                         'output': '1 passed in 0.01s'})
+
+    def fake_runner(name, command, root, *, require_test_summary):
+        assert name == 'mypy' and root == tmp_path and not require_test_summary
+        assert command == [sys.executable, '-I', '-m', 'mypy', '--config-file', 'pyproject.toml']
+        return {'status': 'passed' if code == 0 else 'failed', 'returncode': code}
+
+    monkeypatch.setattr(qa_gate, '_run', fake_runner)
     monkeypatch.setattr(security_scan, 'scan',
-                        lambda root: {'static': {'status': 'unavailable', 'findings': 0},
+                        lambda root: {'static': {'status': scanner, 'findings': 0},
                                       'dependencies': {'status': 'completed', 'findings': 0}})
     result = orchestrator.qa_check(run)
-    assert not result['passed']
+    assert result['passed'] == (scanner == 'completed' and code == 0)
     assert not (run / 'pr-manifest.json').exists()
-    assert orchestrator.read(run / 'qa-tests.json')['scanners']['static']['status'] == 'unavailable'
+    recorded = orchestrator.read(run / 'qa-tests.json')
+    assert recorded['scanners']['static']['status'] == scanner
+    assert recorded['mypy']['returncode'] == code
 
 
 def test_pytest_summary_requires_positive_passing_count_and_no_deselections():
