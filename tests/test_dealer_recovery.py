@@ -58,6 +58,8 @@ def test_rejected_card_identity_cannot_reach_either_app(monkeypatch):
     assert response.status_code == 200
     body = response.get_json()
     assert body['fallback'] is True and 'fallback_reason' not in body
+    # Older pages display only the difficulty returned by the server.
+    assert body['difficulty'] == 'Balanced fallback'
     state = json.loads(Fernet(key).decrypt(body['token'].encode()))
     practice = app.start_round('Easy', 2, 84)
     for game in (state, practice):
@@ -205,4 +207,40 @@ def test_unusable_scores_stop_before_optimizer_arithmetic(observation, monkeypat
     monkeypatch.setattr(live, 'balanced_fallback', lambda *_: pytest.fail('unexpected fallback'))
     with pytest.raises(DecisionRejected) as error:
         play(obs)
+    assert error.value.reason == 'utility'
+
+
+@pytest.mark.parametrize('stage', ['terminal', 'unexpected', 'fallback'])
+def test_cancellation_wins_when_an_attempt_fails(monkeypatch, observation, stage):
+    cancel = Event()
+
+    def fail(*args):
+        cancel.set()
+        if stage == 'terminal':
+            raise DecisionRejected('utility')
+        raise Exception('private details')
+
+    if stage == 'fallback':
+        monkeypatch.setattr(live, 'arrange', Mock(return_value=None))
+        monkeypatch.setattr(live, 'balanced_fallback', fail)
+    else:
+        monkeypatch.setattr(live, 'arrange', fail)
+        monkeypatch.setattr(live, 'balanced_fallback', lambda *_: pytest.fail('unexpected recovery'))
+    with pytest.raises(DecisionRejected) as error:
+        play(observation, cancel)
+    assert error.value.reason == 'cancelled'
+
+
+def test_terminal_score_error_after_primary_cutoff_never_recovers(monkeypatch, observation):
+    now = [0.]
+    monkeypatch.setattr(live, 'monotonic', lambda: now[0])
+
+    def fail(*args):
+        now[0] = live.PRIMARY_SECONDS
+        raise DecisionRejected('utility')
+
+    monkeypatch.setattr(live, 'arrange', fail)
+    monkeypatch.setattr(live, 'balanced_fallback', lambda *_: pytest.fail('unexpected recovery'))
+    with pytest.raises(DecisionRejected) as error:
+        play(observation)
     assert error.value.reason == 'utility'

@@ -89,6 +89,8 @@ def new_round(difficulty):
     token = key.encrypt(json.dumps(state).encode()).decode()
     response = dict(token=token, rows=cards(initial), difficulty=difficulty, rules=rules.metadata())
     if decision.fallback_reason:
+        # Pages loaded before fallback support render only this display label.
+        response['difficulty'] = 'Balanced fallback'
         response['fallback'] = True
     return jsonify(response)
 

@@ -1,5 +1,6 @@
 """Streamlit competition game: streamlit run app.py."""
 from copy import deepcopy
+from collections import deque
 import json
 from pathlib import Path
 import time
@@ -87,6 +88,20 @@ def main():
         with st.expander('Startup error details',expanded=True):
             st.code(f'{type(exc).__name__}: {exc}')
         return
+    # Keep verified records separate from the current game so a new deal
+    # cannot discard an earlier unsaved reveal. Retry on each session rerun.
+    pending = st.session_state.setdefault('pending_game_logs', deque())
+    if pending:
+        log = ROOT / 'outputs/human_games/games.jsonl'
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            while pending:
+                with log.open('a', encoding='utf-8') as stream:
+                    stream.write(pending[0])
+                pending.popleft()
+        except OSError:
+            st.warning('Practice log unavailable. Unsaved rounds will retry while this session stays open.')
+            st.button('Retry saving practice log')
     with st.sidebar:
         st.header('New round')
         difficulty=st.selectbox('Dealer difficulty',['Easy','Medium','Hard','Expert'])
@@ -140,11 +155,9 @@ def main():
         except ValueError:
             st.error('Could not verify this round. No result was recorded.')
             return
-        logdir=ROOT/'outputs/human_games';logdir.mkdir(parents=True,exist_ok=True)
-        with (logdir/'games.jsonl').open('a',encoding='utf-8') as stream:
-            stream.write(json.dumps({'seed':game['seed'],'difficulty':game['difficulty'],'rules':game['rules'],
-                                     'hands':game['hands'],'layouts':game['layouts'],'score':game['score'],
-                                     'fallback_reason':game.get('fallback_reason'),'qualitative_only':True})+'\n')
+        record = {key: game[key] for key in ('seed', 'difficulty', 'rules', 'hands', 'layouts', 'score')}
+        record.update(fallback_reason=game.get('fallback_reason'), qualitative_only=True)
+        pending.append(json.dumps(record) + '\n')
         st.rerun()
     if not game['revealed']:
         st.info('AI cards and arrangements remain hidden until you submit. Your initial layout is random and legal; edit it to test your own ideas.');return

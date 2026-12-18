@@ -66,3 +66,34 @@ def test_streamlit_rejected_deal_preserves_previous_game(monkeypatch):
     assert not app.exception
     assert app.error
     assert app.session_state['game'] == previous
+
+
+def test_recovered_practice_log_retries_after_storage_returns(monkeypatch, tmp_path):
+    import json
+
+    log = tmp_path / 'games.jsonl'
+    original_open = Path.open
+    offline = True
+
+    def storage(path, *args, **kwargs):
+        if path.name == 'games.jsonl':
+            if offline:
+                raise OSError('private details')
+            path = log
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', storage)
+    monkeypatch.setattr(live_dealer, 'arrange', lambda *args: None)
+    app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=30).run()
+    app.sidebar.button[0].click().run()
+    next(b for b in app.button if b.label == 'Submit arrangement').click().run()
+    assert app.session_state['game']['revealed']
+    assert not app.exception
+    assert any('log' in warning.value for warning in app.warning)
+    offline = False
+    app.run()
+    app.run()
+    assert not app.exception
+    record = json.loads(log.read_text())
+    assert record['fallback_reason'] == 'shape'
+    assert record['score'] == app.session_state['game']['score']

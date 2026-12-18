@@ -118,9 +118,12 @@ def play_dealer(observation, rng, root, *, cancel=None):
     cutoff = monotonic() + PRIMARY_SECONDS + SECONDS_PER_TABLE * tables
     deadline = cutoff + RECOVERY_SECONDS
 
-    def checkpoint(*, recovering=False):
+    def check_cancelled():
         if cancel is not None and cancel.is_set():
-            raise DecisionRejected('cancelled')
+            raise DecisionRejected('cancelled') from None
+
+    def checkpoint(*, recovering=False):
+        check_cancelled()
         now = monotonic()
         if now >= deadline:
             raise DecisionRejected('deadline')
@@ -136,9 +139,11 @@ def play_dealer(observation, rng, root, *, cancel=None):
         return LiveDecision(rows)
     except DecisionRejected as error:
         if error.reason not in RECOVERABLE:
+            check_cancelled()
             raise
         reason = error.reason
     except Exception:
+        check_cancelled()
         # Unexpected failures are terminal. Never display implementation details.
         raise DecisionRejected('internal_error') from None
 
@@ -149,6 +154,7 @@ def play_dealer(observation, rng, root, *, cancel=None):
     except CancelledError:
         raise DecisionRejected('cancelled') from None
     except Exception:
+        check_cancelled()
         raise DecisionRejected('fallback_failed') from None
     checkpoint(recovering=True)
     return LiveDecision(rows, reason)
