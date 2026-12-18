@@ -6,6 +6,8 @@ from cryptography.fernet import Fernet
 import numpy as np
 import pytest
 
+from rank_samples import STRONG, WEAK, weak_sample
+
 import app
 from agents import live_dealer, orchestrator
 from agents.live_dealer import DealerObservation
@@ -115,19 +117,18 @@ def test_failed_practice_reveal_preserves_unsubmitted_round(monkeypatch):
 
 def test_live_estimate_checked_against_separate_sample(monkeypatch):
     # The optimizer's private copy gives a sweep. The retained sample gives a shutout.
-    from game.hand_ranking import BASE
-    sample = np.tile([4 * BASE - 1, 9 * BASE - 1, 9 * BASE - 1], (2, 3, 1))
+    sample = np.tile(STRONG, (2, 3, 1))
     monkeypatch.setattr(live_dealer, 'scenarios', lambda *a, **kw: sample)
     actual = orchestrator.Orchestrator.decide
 
     def substitute(self, hand, **options):
-        options['sampled'].fill(0)
+        options['sampled'][:] = WEAK
         return actual(self, hand, **options)
 
     monkeypatch.setattr(orchestrator.Orchestrator, 'decide', substitute)
     with pytest.raises(live_dealer.DecisionRejected):
         app.start_round('Expert', 2, 123)
-    assert sample.min() > 0
+    assert np.all(sample == STRONG)
 
 
 @pytest.mark.parametrize('source', ['fixed', 'adaptive'])
@@ -141,7 +142,7 @@ def test_reject_incorrect_runner_estimate(monkeypatch, source):
         return replace(decision, runners=runners)
 
     monkeypatch.setattr(orchestrator, 'optimize', corrupt)
-    options = (dict(sampled=np.zeros((2, 3, 3), dtype=int)) if source == 'fixed'
+    options = (dict(sampled=weak_sample()) if source == 'fixed'
                else dict(budget=1, max_budget=3))
     with pytest.raises(ValueError, match='alternative reward'):
         orchestrator.Orchestrator(Rules()).decide(range(13), **options)

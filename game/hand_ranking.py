@@ -1,6 +1,7 @@
 from collections import Counter
 from dataclasses import dataclass, asdict
 from functools import lru_cache
+from itertools import combinations_with_replacement
 from pathlib import Path
 import yaml
 from .cards import validate_cards
@@ -95,6 +96,25 @@ def _rank(faces, rules):
     else:
         category, kickers = 0, values
     return category * BASE + sum(v * 15**(4-i) for i, v in enumerate(kickers))
+
+
+@lru_cache(maxsize=16)
+def attainable_ranks(size, rules):
+    """Enumerate rank multisets once per row size and rules, not physical deals."""
+    if size not in (3, 5):
+        raise ValueError('Only three- and five-card rows')
+    codes = set()
+    for values in combinations_with_replacement(range(13), size):
+        # Vary suits for a non-flush. The fifth card uses the second deck.
+        mixed = [4 * value + i % 4 + 52 * (i // 4) for i, value in enumerate(values)]
+        codes.add(rank(mixed, rules))
+        # A single suit has at most two copies of any value. Adjacent
+        # duplicates in sorted order can use alternating deck copies.
+        if size == 5 and all(a != b for a, b in zip(values, values[2:])):
+            suited = [4 * value + 52 * (i % 2) for i, value in enumerate(values)]
+            codes.add(rank(suited, rules))
+    codes.discard(-1)
+    return frozenset(codes)
 
 
 def category(value):

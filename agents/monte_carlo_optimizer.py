@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 import time
 import numpy as np
 from scipy.stats import t
-from game.hand_ranking import BASE
+from game.hand_ranking import BASE, attainable_ranks
 from .opponent_simulator import MAX_TABLES, bounded_count, scenarios, validate_workload
 from .reward import RewardMismatch, verify_estimate
 from .tradeoff_evaluator import RECIPES, shortlist
@@ -41,6 +41,9 @@ def validate_ranks(a, rules):
     ordered = np.less_equal if rules.equal_rows_legal else np.less
     if not np.all(ordered(a[..., :-1], a[..., 1:])):
         raise ValueError('Invalid scenario row order')
+    if (not attainable_ranks(3, rules).issuperset(a[..., :1].flat)
+            or not attainable_ranks(5, rules).issuperset(a[..., 1:].flat)):
+        raise ValueError('Unattainable packed scenario rank')
     return a
 
 

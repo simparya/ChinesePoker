@@ -90,6 +90,10 @@ def flush_practice_logs(log, pending):
             else:
                 with previous:
                     shutil.copyfileobj(previous, stream)
+                    if previous.tell():
+                        previous.seek(-1, 2)
+                        if previous.read(1) != b'\n':
+                            stream.write(b'\n')
             for record in pending:
                 stream.write(record)
         staged.chmod(0o600)

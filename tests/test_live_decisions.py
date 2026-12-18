@@ -121,3 +121,24 @@ def test_recovered_practice_log_retries_after_storage_returns(monkeypatch, tmp_p
     assert previous == {'previous': True}
     assert record['fallback_reason'] == 'shape'
     assert record['score'] == app.session_state['game']['score']
+
+
+@pytest.mark.parametrize('end', [b'', b'\n', b'\r\n'])
+def test_practice_log_separates_existing_record_from_next_batch(tmp_path, end):
+    from app import flush_practice_logs
+
+    log = tmp_path / 'games.jsonl'
+    log.write_bytes(b'{"previous":true}' + end)
+    pending = [b'{"new":1}\n', b'{"new":2}\n']
+    flush_practice_logs(log, pending)
+    assert log.read_bytes() == b'{"previous":true}' + (end or b'\n') + b'{"new":1}\n{"new":2}\n'
+    assert not pending
+
+
+def test_empty_practice_log_gets_no_leading_separator(tmp_path):
+    from app import flush_practice_logs
+
+    log = tmp_path / 'games.jsonl'
+    log.touch()
+    flush_practice_logs(log, [b'{"first":true}\n'])
+    assert log.read_bytes() == b'{"first":true}\n'

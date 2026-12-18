@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 
+from rank_samples import STRONG, weak_sample
+
 from agents.monte_carlo_optimizer import optimize
 from agents.opponent_simulator import DEFAULT_MIXTURE, scenarios
 from agents.research_candidate import decide
@@ -120,7 +122,7 @@ def test_resampling_repeats_seeded_outcomes_and_respects_shared_population_score
 def test_shortlist_resolves_ties_reproducibly_and_keeps_both_physical_copies():
     hand = (0, 52, 3, 8, 14, 22, 25, 32, 38, 44, 46, 49, 51)
     layouts = enumerate_layouts(hand, Rules())
-    sampled = np.zeros((2, 3, 3), dtype=np.int64)
+    sampled = weak_sample()
     sampled.setflags(write=False)
 
     full = optimize(layouts, DEFAULT_MIXTURE, np.random.default_rng(1), sampled=sampled)
@@ -271,8 +273,8 @@ def test_clear_sampled_lead_keeps_the_legal_shortlist_choice(monkeypatch):
     front = layouts.strengths[:, 0]
     leader, runner = int(np.argmax(front)), int(np.argmin(front))
     monkeypatch.setattr(research_candidate, 'shortlist', lambda *args, **kwargs: [leader, runner])
-    threshold = int(layouts.strengths.max()) + 1
-    sampled = np.tile([front[leader], threshold, threshold], (3, 3, 1))
+    assert STRONG[1] > layouts.strengths.max()
+    sampled = np.tile([front[leader], *STRONG[1:]], (3, 3, 1))
 
     decision = decide(layouts, DEFAULT_MIXTURE, np.random.default_rng(1), sampled)
 

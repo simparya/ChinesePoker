@@ -8,6 +8,8 @@ from cryptography.fernet import Fernet
 import numpy as np
 import pytest
 
+from rank_samples import weak_sample
+
 from agents import live_dealer as live, opponent_simulator
 from agents.decision_guard import DecisionRejected
 from game.hand_ranking import Rules
@@ -144,7 +146,7 @@ def test_invalid_expert_inputs_cannot_trigger_fallback(observation, monkeypatch,
     if invalid in ('mixture', 'recursive'):
         monkeypatch.setattr(live, 'DEFAULT_MIXTURE', {} if invalid == 'mixture' else {'mc': 1})
     else:
-        sample = np.zeros((1, 3, 3), dtype=int) if invalid == 'count' else np.full((2, 3, 3), -1)
+        sample = weak_sample(1) if invalid == 'count' else np.full((2, 3, 3), -1)
         monkeypatch.setattr(live, 'scenarios', Mock(return_value=sample))
     fallback = Mock(wraps=live.balanced_fallback)
     monkeypatch.setattr(live, 'balanced_fallback', fallback)
