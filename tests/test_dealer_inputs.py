@@ -76,7 +76,7 @@ def test_small_integer_samples_are_widened_and_missing_ranks_rejected():
         validate_sample(np.ma.masked_array(sample, mask=True), Rules())
 
 
-@pytest.mark.parametrize('ranks', [[1.2, 2, 3], [False, 1, 2], [1, 2, 10 * BASE], [1, 3, 2]])
+@pytest.mark.parametrize('ranks', [[0, *WEAK[1:]], [1.2, 2, 3], [False, 1, 2], [1, 2, 10 * BASE], [1, 3, 2]])
 def test_bad_observation_cannot_update_profile(ranks):
     dealer = Orchestrator(Rules())
     dealer.calibrate_profiler(hands=0)
