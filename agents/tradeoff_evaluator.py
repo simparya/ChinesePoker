@@ -24,13 +24,16 @@ def recipe_index(layouts, name):
     if name in ('greedy', 'front', 'middle', 'back'):
         order = {'greedy': (2, 1, 0), 'front': (0, 1, 2), 'middle': (1, 0, 2), 'back': (2, 0, 1)}[name]
         return int(np.lexsort((-layouts.ids, s[:, order[2]], s[:, order[1]], s[:, order[0]]))[-1])
-    x = normalized(layouts)
+    # Scale normalized ranks by 36 * BASE to preserve exact ties in integer arithmetic.
+    x = s * (9, 4, 4)
     weights = {'balanced': (1, 1, 1), 'protect_front': (2, 1, 1), 'protect_middle': (1, 2, 1)}
     if name == 'concentrated':
         return int(np.lexsort((-layouts.ids, x.sum(axis=1), x.max(axis=1)))[-1])
     if name not in weights:
         raise ValueError(f'Unknown recipe {name}')
-    return int(np.argmax(x @ np.array(weights[name])))
+    scores = x @ weights[name]
+    tied = np.flatnonzero(scores == scores.max())
+    return int(tied[np.argmin(layouts.ids[tied])])
 
 
 def shortlist(layouts, limit=96, *, columnwise_distances=False):
