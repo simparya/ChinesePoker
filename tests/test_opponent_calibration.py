@@ -6,7 +6,7 @@ import pytest
 from agents import opponent_profiler
 from agents.opponent_simulator import DEFAULT_MIXTURE
 from evaluation import opponent_calibration
-from game.hand_ranking import BASE, Rules
+from game.hand_ranking import BASE, Rules, rank
 
 
 def test_joint_likelihood_distinguishes_identical_marginals_and_backs_off_for_unseen_triples(monkeypatch):
@@ -30,7 +30,9 @@ def test_joint_likelihood_distinguishes_identical_marginals_and_backs_off_for_un
     assert profiler.category_likelihood(unseen) == pytest.approx(profiler.category_likelihood(unseen, use_joint=False) / 2)
     assert profiler.joint_histograms.sum(axis=(1, 2, 3)) == pytest.approx([1, 1])
     assert profiler.observations == 0
-    assert profiler.observe([category * BASE for category in seen], rules)['front'] > .5
+    observed = [rank([0, 1, 4]), rank([8, 9, 12, 13, 16]), rank([20, 25, 30, 35, 36])]
+    assert tuple(value // BASE for value in observed) == seen
+    assert profiler.observe(observed, rules)['front'] > .5
 
     profiler.calibrate(rules, hands=2)
     assert profiler.joint_histograms is None
@@ -50,7 +52,8 @@ def test_joint_observation_normalizes_subnormal_likelihoods():
     rules = Rules()
     profiler.calibrate(rules, hands=2, joint_prior_strength=1e-320)
     assert np.all(profiler.category_likelihood((3, 8, 8)) < np.finfo(float).tiny)
-    mixture = profiler.observe([3 * BASE, 8 * BASE, 8 * BASE], rules)
+    observed = [rank([0, 1, 2]), rank([4, 8, 12, 16, 20]), rank([24, 28, 32, 36, 40])]
+    mixture = profiler.observe(observed, rules)
     assert all(np.isfinite(value) for value in mixture.values())
     assert sum(mixture.values()) == pytest.approx(1)
 

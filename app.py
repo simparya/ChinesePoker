@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import time
 import streamlit as st
 from game.cards import label
@@ -11,7 +13,7 @@ def load_runtime():
     """Import numerical libraries after the page shell can display progress/errors."""
     global validate_settings, validate_deal, validate_state, load_policy
     global np, pd, deal, load_rules, rank, category, enumerate_layouts, valid
-    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, dealer_layout, DealerObservation, checked_result
+    global score_table, arrange, DEFAULT_MIXTURE, scenarios, optimize, choose, play_dealer, DealerObservation, checked_result
     import numpy as np
     import pandas as pd
     from game.inputs import validate_settings, validate_deal, validate_state
@@ -23,7 +25,7 @@ def load_runtime():
     from agents.opponent_simulator import arrange, DEFAULT_MIXTURE, scenarios
     from agents.monte_carlo_optimizer import optimize
     from agents.rule_distiller import choose
-    from agents.live_dealer import dealer_layout, DealerObservation
+    from agents.live_dealer import play_dealer, DealerObservation
     from game.objective import checked_result
 
 
@@ -51,11 +53,13 @@ def start_round(difficulty,budget,seed):
     observation=DealerObservation(hands[0],rules,difficulty,budget)
     # Reproducible practice decisions without exposing the shuffle seed or state.
     streams=[np.random.default_rng(sorted(hand)) for hand in hands]
-    dealer=dealer_layout(observation,streams[0],ROOT)
-    layouts=[dealer,None,arrange(hands[2],'balanced',rules,streams[2]),arrange(hands[3],'greedy',rules,streams[3])]
+    decision=play_dealer(observation,streams[0],ROOT)
+    layouts=[decision.layout,None,arrange(hands[2],'balanced',rules,streams[2]),arrange(hands[3],'greedy',rules,streams[3])]
     initial=arrange(hands[1],'random',rules,streams[1])
     state={'seed':seed,'difficulty':difficulty,'rules':rules.metadata(),'hands':hands,
             'layouts':layouts,'initial':initial,'revealed':False,'comparison':None,'budget':budget}
+    if decision.fallback_reason:
+        state['fallback_reason']=decision.fallback_reason
     validate_state(state,rules,4)
     return state
 
@@ -69,6 +73,32 @@ def submit_round(game, proposed, rules):
     layouts[1] = deepcopy(proposed)
     checked = checked_result(score_table, game['hands'], layouts, rules)
     game.update(layouts=layouts, score=checked, revealed=True)
+
+
+def flush_practice_logs(log, pending):
+    """Publish a whole batch only after the staged JSONL file closes cleanly."""
+    from filelock import FileLock
+
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(log) + '.lock', timeout=1), TemporaryDirectory(dir=log.parent) as folder:
+        staged = Path(folder) / log.name
+        with staged.open('xb') as stream:
+            try:
+                previous = log.open('rb')
+            except FileNotFoundError:
+                pass
+            else:
+                with previous:
+                    shutil.copyfileobj(previous, stream)
+                    if previous.tell():
+                        previous.seek(-1, 2)
+                        if previous.read(1) != b'\n':
+                            stream.write(b'\n')
+            for record in pending:
+                stream.write(record)
+        staged.chmod(0o600)
+        staged.replace(log)
+        pending.clear()
 
 
 def main():
@@ -85,6 +115,16 @@ def main():
         with st.expander('Startup error details',expanded=True):
             st.code(f'{type(exc).__name__}: {exc}')
         return
+    # Keep verified records separate from the current game so a new deal
+    # cannot discard an earlier unsaved reveal. Retry on each session rerun.
+    pending = st.session_state.setdefault('pending_game_logs', [])
+    if pending:
+        log = ROOT / 'outputs/human_games/games.jsonl'
+        try:
+            flush_practice_logs(log, pending)
+        except OSError:
+            st.warning('Practice log unavailable. Unsaved rounds will retry while this session stays open.')
+            st.button('Retry saving practice log')
     with st.sidebar:
         st.header('New round')
         difficulty=st.selectbox('Dealer difficulty',['Easy','Medium','Hard','Expert'])
@@ -107,6 +147,8 @@ def main():
         validate_state(game,rules,4)
     except ValueError:
         st.error('Round is invalid or rules changed. Start a new round.');return
+    if game.get('fallback_reason'):
+        st.warning('The requested dealer was unavailable. This round uses the balanced fallback.')
     st.caption(f"Round seed {game['seed']} | {game['difficulty']} dealer. Copy A/B identifies each physical card.")
     human=game['hands'][1]
     for j,row in enumerate(game['initial']):
@@ -136,11 +178,9 @@ def main():
         except ValueError:
             st.error('Could not verify this round. No result was recorded.')
             return
-        logdir=ROOT/'outputs/human_games';logdir.mkdir(parents=True,exist_ok=True)
-        with (logdir/'games.jsonl').open('a',encoding='utf-8') as stream:
-            stream.write(json.dumps({'seed':game['seed'],'difficulty':game['difficulty'],'rules':game['rules'],
-                                     'hands':game['hands'],'layouts':game['layouts'],'score':game['score'],
-                                     'qualitative_only':True})+'\n')
+        record = {key: game[key] for key in ('seed', 'difficulty', 'rules', 'hands', 'layouts', 'score')}
+        record.update(fallback_reason=game.get('fallback_reason'), qualitative_only=True)
+        pending.append((json.dumps(record) + '\n').encode('utf-8'))
         st.rerun()
     if not game['revealed']:
         st.info('AI cards and arrangements remain hidden until you submit. Your initial layout is random and legal; edit it to test your own ideas.');return

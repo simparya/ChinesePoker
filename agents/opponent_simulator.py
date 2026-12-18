@@ -64,13 +64,17 @@ def arrange(hand, policy, rules, rng, mc_budget=4):
     return layouts.layout(index)
 
 
-def scenarios(dealer_hand, rules, mixture, rng, budget, mc_budget=4):
+def scenarios(dealer_hand, rules, mixture, rng, budget, mc_budget=4, *, checkpoint=None):
     names, probs = validate_workload(mixture, budget, mc_budget)
     strengths = []
     for _ in range(budget):
+        if checkpoint is not None:
+            checkpoint()
         hands = deal(rng, dealer_hand)
         table = []
         for hand in hands[1:]:
+            if checkpoint is not None:
+                checkpoint()
             policy = str(rng.choice(names, p=probs))
             rows = arrange(hand, policy, rules, rng, mc_budget)
             table.append([rank(row, rules) for row in rows])

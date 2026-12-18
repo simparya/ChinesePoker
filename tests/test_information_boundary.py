@@ -6,6 +6,8 @@ from cryptography.fernet import Fernet
 import numpy as np
 import pytest
 
+from rank_samples import STRONG, WEAK, weak_sample
+
 import app
 from agents import live_dealer, orchestrator
 from agents.live_dealer import DealerObservation
@@ -39,8 +41,8 @@ def test_practice_decision_ignores_hidden_cards_and_shuffle_state(monkeypatch, l
         seen.append((observation, deepcopy(rng.bit_generator.state)))
         return actual(observation, rng, root)
 
-    actual = live_dealer.dealer_layout
-    monkeypatch.setattr(live_dealer, 'dealer_layout', inspect)
+    actual = live_dealer.play_dealer
+    monkeypatch.setattr(live_dealer, 'play_dealer', inspect)
     a = app.start_round(level, 2, 45)
     b = app.start_round(level, 2, 81)
     assert seen[0] == seen[1]
@@ -58,7 +60,7 @@ def client(monkeypatch):
 
 
 def test_public_policy_cannot_advance_deal_stream(client, monkeypatch):
-    actual = server.dealer_layout
+    actual = server.play_dealer
     seeds = iter([84, 118, 84, 118])
     monkeypatch.setattr(server.secrets, 'randbits', lambda bits: next(seeds))
     first = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()
@@ -69,7 +71,7 @@ def test_public_policy_cannot_advance_deal_stream(client, monkeypatch):
         rng.random(777)
         return result
 
-    monkeypatch.setattr(server, 'dealer_layout', consume)
+    monkeypatch.setattr(server, 'play_dealer', consume)
     second = client.post('/api/new', json={'difficulty': 'Easy'}).get_json()
     assert first['rows'] == second['rows']
 
@@ -115,19 +117,18 @@ def test_failed_practice_reveal_preserves_unsubmitted_round(monkeypatch):
 
 def test_live_estimate_checked_against_separate_sample(monkeypatch):
     # The optimizer's private copy gives a sweep. The retained sample gives a shutout.
-    from game.hand_ranking import BASE
-    sample = np.tile([4 * BASE - 1, 9 * BASE - 1, 9 * BASE - 1], (2, 3, 1))
-    monkeypatch.setattr(live_dealer, 'scenarios', lambda *a: sample)
+    sample = np.tile(STRONG, (2, 3, 1))
+    monkeypatch.setattr(live_dealer, 'scenarios', lambda *a, **kw: sample)
     actual = orchestrator.Orchestrator.decide
 
     def substitute(self, hand, **options):
-        options['sampled'].fill(0)
+        options['sampled'][:] = WEAK
         return actual(self, hand, **options)
 
     monkeypatch.setattr(orchestrator.Orchestrator, 'decide', substitute)
     with pytest.raises(live_dealer.DecisionRejected):
         app.start_round('Expert', 2, 123)
-    assert sample.min() > 0
+    assert np.all(sample == STRONG)
 
 
 @pytest.mark.parametrize('source', ['fixed', 'adaptive'])
@@ -141,7 +142,7 @@ def test_reject_incorrect_runner_estimate(monkeypatch, source):
         return replace(decision, runners=runners)
 
     monkeypatch.setattr(orchestrator, 'optimize', corrupt)
-    options = (dict(sampled=np.zeros((2, 3, 3), dtype=int)) if source == 'fixed'
+    options = (dict(sampled=weak_sample()) if source == 'fixed'
                else dict(budget=1, max_budget=3))
     with pytest.raises(ValueError, match='alternative reward'):
         orchestrator.Orchestrator(Rules()).decide(range(13), **options)

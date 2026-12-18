@@ -3,6 +3,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from rank_samples import weak_sample
+
 from agents.opponent_simulator import arrange
 from evaluation import research, research_registration
 from game.deck import deal
@@ -49,7 +51,7 @@ def test_a_fouled_challenger_blocks_inference():
 def test_peek_is_structurally_absent_from_repeatable_policy_observations(monkeypatch):
     def make_sample(dealer, rules, mixture, rng, budget):
         assert len(set(dealer)) == 13
-        return np.zeros((budget, 3, 3), dtype=int)
+        return weak_sample(budget)
 
     monkeypatch.setattr(research, 'scenarios', make_sample)
     options = (Rules(), 2, 2, 1337, lambda: 10)

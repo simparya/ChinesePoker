@@ -4,6 +4,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from rank_samples import STRONG, weak_sample
+
 from agents import orchestrator
 from agents.decision_guard import DecisionRejected, HARD, MONITOR, SOFT, verified_layout
 from game.cards import parse
@@ -58,7 +60,7 @@ def test_guard_obeys_active_rules(rows, allowed, denied):
     assert error.value.reason == 'legality'
 
 
-SAMPLE = np.zeros((2, 3, 3), dtype=np.int64)
+SAMPLE = weak_sample()
 
 
 @pytest.fixture(scope='module')
@@ -143,9 +145,8 @@ def test_standard_error_must_match_table_scores(monkeypatch, decision):
 
 def test_row_totals_must_be_possible_across_tables(monkeypatch, decision):
     # A sweep and a shutout force every row to win exactly half its comparisons.
-    from game.hand_ranking import BASE
     sample = SAMPLE.copy()
-    sample[0] = [4 * BASE - 1, 9 * BASE - 1, 9 * BASE - 1]
+    sample[0] = STRONG
     result = replace(decision, table_wins=(0, 9), per_row=[.5] * 3, expected_wins=4.5,
                      standard_error=4.5, ci95=(0, 9),
                      runners=[dict(r, expected_wins=4.5) for r in decision.runners])

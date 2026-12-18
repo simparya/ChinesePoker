@@ -2,9 +2,9 @@ from dataclasses import dataclass, field
 import time
 import numpy as np
 from scipy.stats import t
-from game.hand_ranking import BASE
+from game.hand_ranking import BASE, attainable_ranks
 from .opponent_simulator import MAX_TABLES, bounded_count, scenarios, validate_workload
-from .reward import verify_estimate
+from .reward import RewardMismatch, verify_estimate
 from .tradeoff_evaluator import RECIPES, shortlist
 
 
@@ -41,6 +41,9 @@ def validate_ranks(a, rules):
     ordered = np.less_equal if rules.equal_rows_legal else np.less
     if not np.all(ordered(a[..., :-1], a[..., 1:])):
         raise ValueError('Invalid scenario row order')
+    if (not attainable_ranks(3, rules).issuperset(a[..., :1].flat)
+            or not attainable_ranks(5, rules).issuperset(a[..., 1:].flat)):
+        raise ValueError('Unattainable packed scenario rank')
     return a
 
 
@@ -74,6 +77,27 @@ def table_scores(strengths, scenarios):
     return (np.asarray(strengths) >= scenarios).sum(axis=(1,2))
 
 
+def _checked_utilities(candidates, sample):
+    result = utilities(candidates, sample.copy())
+    if type(result) is not tuple or len(result) != 2:
+        raise RewardMismatch('Missing candidate utilities')
+    totals, rates = result
+    n = len(candidates.ids)
+    for values, shape, maximum in ((totals, (n,), 9), (rates, (n, 3), 1)):
+        if (type(values) is not np.ndarray or values.shape != shape or values.dtype.kind != 'f'
+                or not np.isfinite(values).all() or values.min() < 0 or values.max() > maximum):
+            raise RewardMismatch('Invalid candidate utilities')
+    return totals, rates
+
+
+def _checked_table_scores(strengths, sample):
+    scores = table_scores(strengths, sample.copy())
+    if (type(scores) is not np.ndarray or scores.shape != (len(sample),)
+            or scores.dtype.kind != 'i' or scores.min() < 0 or scores.max() > 9):
+        raise RewardMismatch('Invalid simulated table scores')
+    return scores
+
+
 @dataclass
 class Decision:
     layout: tuple
@@ -100,13 +124,13 @@ def optimize(layouts, mixture, rng, budget=DEFAULT_BUDGET, *, prune=False, short
     sample = scenarios(layouts.hand, layouts.rules, mixture, rng, budget, opponent_mc_budget) if sampled is None else sampled
     sample = sample.copy()
     while True:
-        q, probabilities = utilities(candidates, sample.copy())
+        q, probabilities = _checked_utilities(candidates, sample)
         ordering = np.argsort(-q, kind='stable')
         best = int(ordering[0])
         if sampled is not None or max_budget is None or len(sample) >= max_budget or len(ordering) < 2:
             break
-        difference = (table_scores(candidates.strengths[best], sample.copy())
-                      - table_scores(candidates.strengths[ordering[1]], sample.copy()))
+        difference = (_checked_table_scores(candidates.strengths[best], sample)
+                      - _checked_table_scores(candidates.strengths[ordering[1]], sample))
         se = difference.std(ddof=1)/np.sqrt(len(sample)) if len(sample)>1 else np.inf
         if difference.mean() > 1.96*se:
             break
@@ -114,7 +138,7 @@ def optimize(layouts, mixture, rng, budget=DEFAULT_BUDGET, *, prune=False, short
         sample = np.concatenate([sample, scenarios(layouts.hand, layouts.rules, mixture, rng, extra, opponent_mc_budget)])
     if _record_sample is not None:
         _record_sample(sample.copy())
-    values = table_scores(candidates.strengths[best], sample.copy())
+    values = _checked_table_scores(candidates.strengths[best], sample)
     se = float(values.std(ddof=1)/np.sqrt(len(values))) if len(values)>1 else None
     margin = float(t.ppf(.975, len(values)-1)*se) if se is not None else 9.0
     runners = [{'partition_id': int(candidates.ids[i]), 'expected_wins': float(q[i]),
