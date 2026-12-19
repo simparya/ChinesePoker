@@ -213,9 +213,12 @@ jobs:
         RESEARCH_HEAD_SHA: ${{ needs.gate.outputs.base_sha }}
       run: python -m automation.budget decide --mode '${{ inputs.mode }}' --run-dir .ai-run
     - name: Persist budget reservation before any paid call
+      id: reserve
+      if: hashFiles('.ai-run/restore-warning.json') == ''
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: ai-budget-reservation
+        if-no-files-found: error
         path: .ai-run/state.json
         include-hidden-files: true
         retention-days: 90
@@ -226,7 +229,8 @@ jobs:
         include-hidden-files: true
         retention-days: 30
     outputs:
-      run_ai: ${{ steps.decide.outputs.run_ai }}
+      reservation_saved: ${{ steps.reserve.outcome == 'success' }}
+      run_ai: ${{ steps.reserve.outcome == 'success' && steps.decide.outputs.run_ai || 'false' }}
       work_kind: ${{ steps.decide.outputs.work_kind }}
       role: ${{ steps.decide.outputs.role }}
       allow_implementation: ${{ steps.decide.outputs.allow_implementation }}
@@ -604,7 +608,7 @@ jobs:
         merge-multiple: true
     - name: Restore the controller reservation after downstream research artifacts
       id: reservation
-      if: always() && needs.gate.outputs.research_base != ''
+      if: always() && needs.gate.outputs.research_base != '' && needs.checks.outputs.reservation_saved == 'true'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
         name: ai-budget-reservation
@@ -628,7 +632,7 @@ jobs:
           .ai-run/report.json
         retention-days: 90
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-      if: always() && (needs.gate.outputs.research_base == '' || steps.reservation.outcome == 'success')
+      if: always() && needs.checks.outputs.reservation_saved == 'true' && (needs.gate.outputs.research_base == '' || steps.reservation.outcome == 'success')
       with:
         include-hidden-files: true
         name: ai-state

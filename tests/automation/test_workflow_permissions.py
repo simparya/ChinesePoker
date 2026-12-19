@@ -199,7 +199,14 @@ def test_research_preflight_cannot_share_the_budget_ledger():
     accept = next(s for s in steps if 'accept-research-checks' in s.get('run', ''))
     assert accept['env']['RESEARCH_SUMMARY'] == '${{ needs.research-preflight.outputs.summary }}'
     assert steps.index(accept) < next(i for i, s in enumerate(steps) if s.get('id') == 'decide')
+    reserve = next(s for s in steps if s.get('id') == 'reserve')
+    assert "hashFiles('.ai-run/restore-warning.json') == ''" in reserve['if']
+    assert reserve['with']['if-no-files-found'] == 'error'
+    for key in ('reservation_saved', 'run_ai'):
+        assert "steps.reserve.outcome == 'success'" in controller['outputs'][key]
     report = jobs['report']['steps']
     downloads = [s for s in report if 'download-artifact' in s.get('uses', '')]
     assert downloads[-1]['with']['name'] == 'ai-budget-reservation'
+    assert "needs.checks.outputs.reservation_saved == 'true'" in downloads[-1]['if']
+    assert "needs.checks.outputs.reservation_saved == 'true'" in report[-1]['if']
     assert "steps.reservation.outcome == 'success'" in report[-1]['if']
