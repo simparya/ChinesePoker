@@ -124,6 +124,29 @@ def run_checks(run_dir, mode='daily'):
     return result
 
 
+def research_checks(run_dir):
+    from .research import healthy
+    head = core.git('rev-parse', 'HEAD')
+    checks = run_checks(run_dir, 'daily')
+    if not healthy(checks):
+        raise SystemExit('Research tests, quality gate or security checks failed')
+    # No paths, logs, files or state cross the runner boundary.
+    core.outputs(summary=f"{head}:{checks['tests']['count']}")
+
+
+def accept_research_checks(run_dir):
+    summary = os.environ.get('RESEARCH_SUMMARY', '')
+    match = re.fullmatch(r'([0-9a-f]{40}):([1-9][0-9]{0,8})', summary)
+    if not match or match[1] != core.read(run_dir / 'context.json')['base_sha']:
+        raise ValueError('Missing or mismatched research preflight result')
+    # Called only after a successful preflight job, which requires all three gates.
+    core.dump(run_dir / 'checks.json', {
+        'base_sha': match[1], 'tests': {'passed': True, 'count': int(match[2])},
+        'quality_gate': {'passed': True},
+        'scanners': {name: {'status': 'completed', 'findings': 0} for name in ('dependencies', 'static')},
+    })
+
+
 def choose_run(checks, state, config, mode, *, key_available, manual=False, allow_paid_ai=False,
                force=False, now=None, cooldown_hours=168, daily_features=False):
     """Pure eligibility decision. Reserve before an AI attempt to stop retry storms."""
@@ -326,11 +349,13 @@ def report(run_dir, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['checks', 'decide', 'aggregate', 'report'])
+    parser.add_argument('command', choices=['checks', 'research-checks', 'accept-research-checks', 'decide', 'aggregate', 'report'])
     parser.add_argument('--run-dir', type=Path, default=Path('.ai-run'))
     parser.add_argument('--mode', choices=['daily', 'weekly'], default='daily')
     args = parser.parse_args()
     if args.command == 'checks': run_checks(args.run_dir, args.mode)
+    elif args.command == 'research-checks': research_checks(args.run_dir)
+    elif args.command == 'accept-research-checks': accept_research_checks(args.run_dir)
     elif args.command == 'decide': decide(args.run_dir, args.mode)
     elif args.command == 'aggregate': aggregate(args.run_dir, args.mode)
     elif args.command == 'report':

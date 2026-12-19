@@ -36,6 +36,49 @@ def test_hand_derived_results(table):
     assert verify_score(hands[::2], layouts[::2], Rules(), duel) == duel
 
 
+@pytest.mark.parametrize('seats, scorer', [(2, score_duel), (4, score_table)], ids=['duel', 'table'])
+def test_score_and_verifier_accept_nested_one_shot_iterators(table, seats, scorer):
+    hands, layouts = table
+    # The duel uses the opponent who wins Front and ties Back.
+    if seats == 2:
+        hands, layouts = hands[::2], layouts[::2]
+    rules = Rules()
+    expected = scorer(hands, layouts, rules)
+
+    def inputs():
+        return [iter(hand) for hand in hands], [(iter(row) for row in rows) for rows in layouts]
+
+    assert scorer(*inputs(), rules) == expected
+    assert verify_score(*inputs(), rules, expected) == expected
+
+
+@pytest.mark.parametrize('seats, scorer', [(2, score_duel), (4, score_table)], ids=['duel', 'table'])
+@pytest.mark.parametrize('invalid, message', [
+    ('uneven-hands', 'Wrong card count'),
+    ('missing-rows', 'Invalid layout'),
+    ('duplicate-across-hands', 'repeated physical card'),
+])
+def test_score_and_verifier_reject_invalid_deals_and_layouts(table, seats, scorer, invalid, message):
+    hands, layouts = table
+    hands, layouts = hands[:seats], layouts[:seats]
+    rules = Rules()
+    score = scorer(hands, layouts, rules)
+
+    if invalid == 'uneven-hands':
+        # Keep the total unchanged while giving one seat 12 cards and another 14.
+        hands[1].append(hands[0].pop())
+    elif invalid == 'missing-rows':
+        layouts[0] = None
+    else:
+        # Both hands are individually valid but share one physical card.
+        hands[1][0] = hands[0][0]
+
+    with pytest.raises(ValueError, match=message):
+        scorer(hands, layouts, rules)
+    with pytest.raises(ValueError, match=message):
+        verify_score(hands, layouts, rules, score)
+
+
 @pytest.mark.parametrize('field, replacement', [
     ('dealer_wins', 7), ('dealer_wins', 8.0), ('per_row_wins', [3, 2, 3]),
     ('per_row_wins', (2, 3, 3)), ('comparisons', [[True] * 3] * 3),

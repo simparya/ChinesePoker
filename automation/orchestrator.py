@@ -19,7 +19,8 @@ from .state_manager import StateManager
 from .validation import validate_agent_output, patch_digest, validate_manifest, SECRET_PATTERN
 from .weekly_pipeline import rank_features
 
-ROOT = Path(__file__).resolve().parents[1]
+# Research jobs import this controller from the pinned default branch.
+ROOT = Path(os.environ.get('AI_RESEARCH_WORKSPACE', Path(__file__).resolve().parents[1])).resolve()
 ROLES = ['orchestrator', 'repository-intelligence', 'bug-hunter', 'security-auditor',
          'github-issue-manager', 'debugging-agent', 'feature-researcher',
          'feature-developer', 'qa-reviewer', 'documentation-agent']
@@ -85,12 +86,17 @@ def prepare(run_dir, mode):
     base = git('rev-parse', 'HEAD')
     research_base = os.environ.get('RESEARCH_BASE')
     if research_base:
-        from .research import INTEGRATION, enabled
-        if not enabled() or not INTEGRATION.fullmatch(research_base) or base != os.environ.get('RESEARCH_HEAD_SHA'):
+        from .research import INTEGRATION, SHA, enabled
+        head = os.environ.get('RESEARCH_HEAD_SHA', '')
+        if (not enabled() or not INTEGRATION.fullmatch(research_base) or not SHA.fullmatch(head)
+                or base != os.environ.get('RESEARCH_MAIN_SHA') or git('rev-parse', head + '^{commit}') != head):
             raise ValueError('Unpinned research checkout')
+        # Inspect the frozen commit as Git data. Never check it out in the ledger job.
+        base = head
 
     context = {'mode': mode, 'base_sha': base, 'repository': config.repository, 'base': research_base or config.default_branch,
-               'tracked_files': git('ls-files').splitlines(), 'recent_commits': git('log', '-10', '--oneline'),
+               'tracked_files': git('ls-tree', '-r', '--name-only', base).splitlines(),
+               'recent_commits': git('log', '-10', '--oneline', base),
                'unfinished_tasks': state.unfinished(), 'dry_run': config.dry_run, 'stage': config.stage,
                'github_observed': False, 'errors': []}
     try:
@@ -378,15 +384,21 @@ def clean_qa_scanners(scanners):
     )
 
 
+def mypy_passed(result):
+    return (isinstance(result, dict) and result.get('status') == 'passed'
+            and type(result.get('returncode')) is int and result['returncode'] == 0)
+
+
 def qa_check(run_dir, mode='daily'):
     import sys
-    from .qa_gate import completed_tests, run_gate
+    from .qa_gate import completed_tests, run_gate, run_mypy
     from .security_scan import scan
     (run_dir / 'qa-tests.json').unlink(missing_ok=True)
     (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     # Never accept commands proposed by the coding agent for the trusted QA gate.
     targets = sorted(p.as_posix() for p in (ROOT / 'tests').rglob('test_*.py'))
     command = [sys.executable, '-m', 'pytest', *[str(Path(p).relative_to(ROOT)) for p in targets], '-q']
+    mypy = run_mypy(ROOT)
     results = [execute_test(command, ROOT, timeout=600)]
     change_list = read(run_dir / 'changes.json')
     quality = run_gate(ROOT, mode)
@@ -394,8 +406,9 @@ def qa_check(run_dir, mode='daily'):
     tests_passed = bool(targets) and all(r['returncode'] == 0 and completed_tests(r['output']) for r in results)
     value = {'patch_sha256': patch_digest(change_list),
              'tests': [{key: r[key] for key in ('command', 'returncode')} for r in results],
-             'quality_gate': quality, 'scanners': scanners,
-             'passed': tests_passed and quality['passed'] and clean_qa_scanners(scanners)}
+             'quality_gate': quality, 'mypy': mypy, 'scanners': scanners,
+             'passed': (tests_passed and quality['passed'] and mypy_passed(mypy)
+                        and clean_qa_scanners(scanners))}
     dump(run_dir / 'qa-tests.json', value)
     return value
 
@@ -409,6 +422,7 @@ def finalize(run_dir):
     change_list = read(run_dir / 'changes.json', [])
     approved = (review['status'] == 'ok' and not review['findings'] and tests.get('passed') is True
                 and tests.get('quality_gate', {}).get('passed') is True
+                and mypy_passed(tests.get('mypy'))
                 and clean_qa_scanners(tests.get('scanners', {})))
     if not approved or tests.get('patch_sha256') != patch_digest(change_list):
         if task:
@@ -422,7 +436,7 @@ def finalize(run_dir):
     if task.get('issue_number'):
         body += f'\n\nFixes #{task["issue_number"]}'
     body += ('\n\n## Internal QA\n\n'
-             '- Independent review, full pytest suite, and both security scans passed.\n'
+             '- Independent review, mypy, full pytest suite, and both security scans passed.\n'
              f'- Reviewed patch SHA-256: `{tests["patch_sha256"]}`.')
     for check in tests['quality_gate'].get('checks', []):
         body += f'\n- {check["name"]}: {check["status"]}'
@@ -535,7 +549,7 @@ def restore(run_dir):
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 candidates = [n for n in archive.namelist() if n in ('state.json', '.ai-run/state.json')]
                 if len(candidates) != 1 or archive.getinfo(candidates[0]).file_size > 2000000:
-                    continue
+                    raise ValueError("Expected one bounded ledger in the trusted state archive")
                 dump(run_dir / 'state.json', json.loads(archive.read(candidates[0])))
                 StateManager(run_dir / 'state.json')
                 return

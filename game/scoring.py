@@ -1,14 +1,13 @@
 import numpy as np
-from .cards import validate_cards
 from .hand_ranking import rank, Rules
 from .layout import valid
-from .objective import verify_score
+from .objective import normalized_score_inputs, verify_score
 
 
 def score_table(hands, layouts, rules=Rules()):
     if len(hands) != 4 or len(layouts) != 4:
         raise ValueError('Dealer and three opponents required')
-    validate_cards([c for h in hands for c in h], 52)
+    hands, layouts = normalized_score_inputs(hands, layouts, 4)
     if not all(valid(h, a, rules) for h, a in zip(hands, layouts)):
         raise ValueError('Fouled layout: no objective score assigned')
     strengths = np.array([[rank(row, rules) for row in a] for a in layouts])
