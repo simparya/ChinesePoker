@@ -35,6 +35,12 @@ def test_card_generator_normalizes_numpy_integers():
     assert label(np.int64(103)) == 'As-B'
 
 
+@pytest.mark.parametrize('text', ['AhA', 'Ah-Ax', 'Ah/A', 'ah-A', 'Ah-C'])
+def test_parse_rejects_noncanonical_physical_card_labels(text):
+    with pytest.raises(ValueError):
+        parse(text)
+
+
 @pytest.mark.parametrize('cards', [None, [True], [False], [1.0], ['1'], [-1], [104], [0, 0]])
 def test_invalid_physical_cards(cards):
     with pytest.raises(ValueError):

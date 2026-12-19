@@ -23,6 +23,20 @@ def test_legal_arrangement_has_no_foul_explanation():
     assert valid(hand(LEGAL), LEGAL)
 
 
+@pytest.mark.parametrize('fouled', [False, True], ids=['legal', 'swapped-middle-and-back'])
+def test_layout_checks_accept_one_shot_hand_and_row_iterators(fouled):
+    rows = [LEGAL[0], LEGAL[2], LEGAL[1]] if fouled else LEGAL
+
+    assert valid(iter(hand(LEGAL)), (iter(row) for row in rows)) is not fouled
+    errors, order_rows = layout_feedback(iter(hand(LEGAL)), (iter(row) for row in rows))
+    if fouled:
+        assert len(errors) == 1
+        assert 'Back (pair) is weaker than Middle (pair)' in errors[0]
+        assert order_rows == [1, 2]
+    else:
+        assert (errors, order_rows) == ([], [])
+
+
 @pytest.mark.parametrize('rows,expected', [
     (layout('Ac-A Ad-A Ah-A', 'Kc-A Kd-A 2h-A 3s-A 4c-A', 'Tc-A Jc-A Qc-A Ks-A 9d-A'),
      'Middle (pair) is weaker than Front (trips)'),

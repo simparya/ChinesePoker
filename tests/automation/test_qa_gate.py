@@ -74,6 +74,13 @@ def test_runner_reports_unavailable_and_timeout(tmp_path):
     assert timed_out['returncode'] == 124
 
 
+@pytest.mark.parametrize('code, status', [(0, 'passed'), (2, 'failed')])
+def test_non_test_runner_uses_process_status_without_pytest_summary(tmp_path, code, status):
+    command = [sys.executable, '-c', f'print("Type check complete"); raise SystemExit({code})']
+    result = qa_gate._run('type check', command, tmp_path, require_test_summary=False)
+    assert (result['status'], result['returncode']) == (status, code)
+
+
 @pytest.mark.parametrize('scanner,code', [('unavailable', 0), ('completed', 1), ('completed', 0)])
 def test_qa_requires_mypy_and_scanners_and_removes_stale_manifest(tmp_path, monkeypatch, scanner, code):
     run = tmp_path / 'run'
