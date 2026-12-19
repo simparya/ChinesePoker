@@ -113,3 +113,62 @@ def test_static_checks_use_explicit_policy_before_tests_and_draft_approval():
         check = next(i for i, cmd in enumerate(commands) if 'orchestrator qa-check' in cmd)
         finalize = next(i for i, cmd in enumerate(commands) if 'orchestrator finalize' in cmd)
         assert install < check < finalize
+
+
+def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    jobs = workflow('ai-budget.yml')['jobs']
+    checks, qa = (jobs[job]['steps'] for job in ('checks', 'qa'))
+    assert 'needs.gate.outputs.research_base && needs.gate.outputs.base_sha' in checks[0]['with']['ref']
+    assert qa[0]['with']['ref'] == '${{ needs.gate.outputs.base_sha }}'
+    setup = next(step for step in checks if 'git worktree add' in step.get('run', ''))
+    assert setup['if'] == "needs.gate.outputs.research_base != ''"
+    assert setup['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
+                            'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}'}
+    preflight = next(step for step in checks if 'mypy --config-file' in step.get('run', ''))
+    decide = next(step for step in checks if step.get('id') == 'decide')
+    assert checks.index(setup) < checks.index(preflight) < checks.index(decide)
+    assert not preflight.get('continue-on-error')
+    assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
+
+    # A frozen branch has its own controller and no development requirements.
+    repo = tmp_path / 'research'
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=repo, text=True).strip()
+
+    git('init', '-q')
+    git('config', 'user.name', 'Fixture')
+    git('config', 'user.email', 'fixture@example.org')
+    (repo / 'automation').mkdir()
+    (repo / 'automation/__init__.py').write_text('raise RuntimeError("frozen controller imported")')
+    (repo / 'requirements.txt').touch()
+    git('add', '.')
+    git('commit', '-qm', 'frozen')
+    frozen = git('rev-parse', 'HEAD')
+    (repo / 'automation/__init__.py').write_text('')
+    (repo / 'requirements-dev.txt').touch()
+    (repo / 'pyproject.toml').touch()
+    git('add', '.')
+    git('commit', '-qm', 'controller')
+    main = git('rev-parse', 'HEAD')
+    git('switch', '--detach', frozen)
+    env_file = tmp_path / 'env'
+    env = dict(os.environ, RUNNER_TEMP=str(tmp_path), GITHUB_WORKSPACE=str(repo),
+               GITHUB_ENV=str(env_file), HEAD_SHA=frozen, MAIN_SHA=main)
+    # Exercise the actual setup without installing dependencies or making network calls.
+    script = 'python() { test -f requirements-dev.txt && test -f pyproject.toml; }\n' + setup['run']
+    subprocess.run(['bash', '-ec', script], cwd=repo, env=env, check=True)
+    env.update(line.split('=', 1) for line in env_file.read_text().splitlines())
+    subprocess.run([sys.executable, '-c',
+                    'import automation, os; from pathlib import Path; '
+                    'assert Path(automation.__file__).parents[1] == Path(os.environ["RUNNER_TEMP"]) / "research-qa"; '
+                    'assert Path(os.environ["AI_RESEARCH_WORKSPACE"]) == Path.cwd()'],
+                   cwd=repo, env=env, check=True)
+    assert git('rev-parse', 'HEAD') == frozen
+    assert not (repo / 'requirements-dev.txt').exists()
+    assert not git('status', '--porcelain')

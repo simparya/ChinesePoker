@@ -1,4 +1,5 @@
 """Independent regression checks for the deterministic QA gate."""
+from pathlib import Path
 import sys
 
 import pytest
@@ -97,7 +98,8 @@ def test_qa_requires_mypy_and_scanners_and_removes_stale_manifest(tmp_path, monk
 
     def fake_runner(name, command, root, *, require_test_summary):
         assert name == 'mypy' and root == tmp_path and not require_test_summary
-        assert command == [sys.executable, '-I', '-m', 'mypy', '--config-file', 'pyproject.toml']
+        assert command == [sys.executable, '-I', '-m', 'mypy', '--config-file',
+                           str(Path(qa_gate.__file__).resolve().parents[1] / 'pyproject.toml')]
         return {'status': 'passed' if code == 0 else 'failed', 'returncode': code}
 
     monkeypatch.setattr(qa_gate, '_run', fake_runner)

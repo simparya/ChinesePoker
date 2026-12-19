@@ -66,7 +66,8 @@ def _run(name, command, root, timeout=180, *, verbose=False, require_test_summar
 
 
 def run_mypy(root):
-    command = [sys.executable, '-I', '-m', 'mypy', '--config-file', 'pyproject.toml']
+    policy = Path(__file__).resolve().parents[1] / 'pyproject.toml'
+    command = [sys.executable, '-I', '-m', 'mypy', '--config-file', str(policy)]
     return _run('mypy', command, root, require_test_summary=False)
 
 

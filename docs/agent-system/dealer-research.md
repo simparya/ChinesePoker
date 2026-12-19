@@ -16,6 +16,8 @@ The first objective is **measure and reduce shortlist overhead and regret**. It 
 
 Both entrypoints use Indianapolis local time, including daylight saving time, and the existing shared concurrency group. The existing weekly window is Sunday at 10 a.m. and the daily window is 8 a.m. GitHub Actions can delay schedules. Sunday planning opens a durable parent record with the selected objective, pinned champion commit, integration branch and ordered deliverables. A daily draft uses the current integration tip after the preceding changes are human-merged. GitHub Issues and pull requests record what already exists. Review and retry blockers stop dependent tasks. Missed tasks can resume when the scheduler, budget and review state allow.
 
+For research runs, Budget AI tests the exact integration tip and loads the QA controller, development dependencies and mypy policy from a separate worktree at the default-branch commit pinned by the gate. Before reserving paid calls, it checks that the frozen source passes that policy. Draft QA repeats mypy on the reconstructed patch. A missing tool or incompatible baseline stops paid work. Inspect the failed step and use a compatible champion in the next research plan if a fix would exceed the current plan’s scope. Keep the frozen branch unchanged. Scheduled evaluation remains independent of the paid-call type preflight.
+
 | Local day | Initial objective | Acceptance evidence |
 | --- | --- | --- |
 | Sunday | Freeze the champion and plan five increments | Verified plan marker and reference commit |

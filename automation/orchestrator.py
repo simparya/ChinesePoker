@@ -19,7 +19,8 @@ from .state_manager import StateManager
 from .validation import validate_agent_output, patch_digest, validate_manifest, SECRET_PATTERN
 from .weekly_pipeline import rank_features
 
-ROOT = Path(__file__).resolve().parents[1]
+# Research jobs import this controller from the pinned default branch.
+ROOT = Path(os.environ.get('AI_RESEARCH_WORKSPACE', Path(__file__).resolve().parents[1])).resolve()
 ROLES = ['orchestrator', 'repository-intelligence', 'bug-hunter', 'security-auditor',
          'github-issue-manager', 'debugging-agent', 'feature-researcher',
          'feature-developer', 'qa-reviewer', 'documentation-agent']
