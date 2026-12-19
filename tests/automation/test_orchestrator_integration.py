@@ -204,6 +204,8 @@ def test_research_report_restores_only_matching_qa_rejection(tmp_path, monkeypat
     orchestrator.dump(tmp_path / 'task.json', task)
     orchestrator.dump(tmp_path / 'outputs/qa-reviewer.json', {'agent': 'qa-reviewer', 'status': 'ok',
         'summary': 'Reviewed.', 'findings': [], 'features': [], 'task': None})
+    orchestrator.dump(tmp_path / 'analysis.json', {'complete': True})
+    orchestrator.dump(tmp_path / 'qa-tests.json', {'passed': True})  # Missing required review evidence.
     qa = StateManager(ledger.path)
     qa.state['research_reservations'].clear()
     qa.save()
@@ -214,7 +216,7 @@ def test_research_report_restores_only_matching_qa_rejection(tmp_path, monkeypat
     # Restore the controller reservation and replay the earlier issue snapshot.
     orchestrator.dump(tmp_path / 'issue-state.json', ledger.state)
     current = ledger.state['tasks']['experiment']
-    if case == 'older-attempt':
+    if case in ('older-attempt', 'other-task'):
         current['attempts'] += 1
     if case == 'other-start':
         current['started_at'] += 'Z'
@@ -225,6 +227,8 @@ def test_research_report_restores_only_matching_qa_rejection(tmp_path, monkeypat
         orchestrator.dump(tmp_path / 'pr-state.json', {'tasks': {'experiment': {'status': 'completed'}}})
     report = orchestrator.report(tmp_path, 'daily')
     restored = StateManager(ledger.path).state
+    if case == 'rejected':
+        assert not report['completed'] and 'last_success_sha' not in restored
     assert restored['research_reservations'] == ledger.state['research_reservations']
     expected = {'rejected': failed, 'published': {'status': 'completed'}}.get(case, current)
     assert restored['tasks'] == {'experiment': expected}

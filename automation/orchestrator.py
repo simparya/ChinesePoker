@@ -602,10 +602,11 @@ def report(run_dir, mode):
         if snapshot:
             for field in ('findings', 'publications', 'tasks'):
                 for key, item in snapshot.get(field, {}).items():
-                    # Issue publication predates QA and cannot advance the reserved task.
-                    if research_task and filename == 'issue-state.json' and field == 'tasks' and key == task_id:
-                        continue
                     current = state.state[field].get(key, {})
+                    # Issue publication predates QA and cannot advance research attempts.
+                    if (filename == 'issue-state.json' and field == 'tasks'
+                            and current.get('specification', {}).get('research')):
+                        continue
                     if current.get('status') != 'completed' or item.get('status') == 'completed':
                         state.state[field][key] = item
     state.save()
@@ -619,7 +620,7 @@ def report(run_dir, mode):
         role_statuses[path.stem] = response['status']
     completed = (analysis.get('complete', False) and jobs_passed and not context.get('errors')
                  and all(status == 'ok' for status in role_statuses.values()))
-    if task and not qa.get('passed'):
+    if task and (not qa.get('passed') or state.state['tasks'].get(task_id, {}).get('status') == 'failed'):
         completed = False
     value = {'mode': mode, 'completed': completed, 'job_results': {key: item.get('result') for key, item in job_results.items()}, 'agents': role_statuses,
              'files_analyzed_scope': len(context.get('tracked_files', [])),
