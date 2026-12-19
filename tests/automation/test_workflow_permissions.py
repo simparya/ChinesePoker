@@ -122,20 +122,21 @@ def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_pa
 
     jobs = workflow('ai-budget.yml')['jobs']
     checks, qa = (jobs[job]['steps'] for job in ('research-preflight', 'qa'))
-    assert checks[0]['with']['ref'] == '${{ needs.gate.outputs.base_sha }}'
+    assert checks[0]['with']['ref'] == '${{ needs.gate.outputs.main_sha }}'
     assert qa[0]['with']['ref'] == '${{ needs.gate.outputs.base_sha }}'
-    setup = next(step for step in checks if 'git worktree add' in step.get('run', ''))
+    setup = next(step for step in qa if 'git worktree add' in step.get('run', ''))
     assert setup['if'] == "needs.gate.outputs.research_base != ''"
     assert setup['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
                             'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}'}
-    preflight = next(step for step in checks if 'mypy --config-file' in step.get('run', ''))
     verify = next(step for step in checks if step.get('id') == 'verify')
-    install = next(step for step in checks if 'requirements-dev.txt' in step.get('run', ''))
-    assert 'requirements-dev.txt' not in setup['run']
-    assert install['if'] == preflight['if']
-    assert "needs.gate.outputs.research_evaluate != 'true'" in install['if']
-    assert checks.index(setup) < checks.index(install) < checks.index(preflight) < checks.index(verify)
-    assert not preflight.get('continue-on-error')
+    assert verify['env'] == {'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}',
+                             'EVALUATE': '${{ needs.gate.outputs.research_evaluate }}'}
+    assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 2
+    assert 'cache: pip' not in (ROOT / '.github/workflows/ai-budget.yml').read_text()
+    script = (ROOT / 'automation/research_preflight.sh').read_text()
+    draft = script.split('if [[ "$EVALUATE" != true ]]; then', 1)[1].split('  fi', 1)[0]
+    assert 'requirements-dev.txt' in draft and 'mypy --config-file' in draft
+    assert script.index('git checkout --detach') < script.index(draft) < script.index('budget research-checks')
     assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
 
     # A frozen branch has its own controller and no development requirements.
@@ -210,3 +211,25 @@ def test_research_preflight_cannot_share_the_budget_ledger():
     assert "needs.checks.outputs.reservation_saved == 'true'" in downloads[-1]['if']
     assert "needs.checks.outputs.reservation_saved == 'true'" in report[-1]['if']
     assert "steps.reservation.outcome == 'success'" in report[-1]['if']
+
+
+def test_only_pinned_container_summary_reaches_runner(tmp_path):
+    import os
+    import subprocess
+
+    steps = workflow('ai-budget.yml')['jobs']['research-preflight']['steps']
+    verify = next(step for step in steps if step.get('id') == 'verify')
+    head = 'a' * 40
+    output = tmp_path / 'output'
+    env = dict(os.environ, HEAD_SHA=head, EVALUATE='false', GITHUB_WORKSPACE=str(tmp_path),
+               RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(output))
+    script = 'docker() { printf "%s" "$RESULT"; return "$EXIT"; }\n' + verify['run']
+    expected = f'summary={head}:42'
+    for result, status in [(expected, 1), ('', 0), (expected + '\nextra=value', 0),
+                           ('summary=' + 'b' * 40 + ':42', 0), (expected + '0' * 1000, 0), (expected, 0)]:
+        output.write_text('')
+        proc = subprocess.run(['bash', '-eo', 'pipefail', '-c', script],
+                              env=dict(env, RESULT=result, EXIT=str(status)))
+        success = not status and result == expected
+        assert (proc.returncode == 0) == success
+        assert output.read_text() == (expected + '\n' if success else '')
