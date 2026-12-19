@@ -413,7 +413,11 @@ def qa_check(run_dir, mode='daily'):
     return value
 
 
+QA_REJECTION = 'Independent QA or tests rejected the patch'
+
+
 def finalize(run_dir):
+    (run_dir / 'qa-rejection.json').unlink(missing_ok=True)
     (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     task = read(run_dir / 'task.json'); context = read(run_dir / 'context.json')
     review = read(run_dir / 'outputs/qa-reviewer.json')
@@ -426,7 +430,13 @@ def finalize(run_dir):
                 and clean_qa_scanners(tests.get('scanners', {})))
     if not approved or tests.get('patch_sha256') != patch_digest(change_list):
         if task:
-            StateManager(run_dir / 'state.json').fail(task['task_id'], 'Independent QA or tests rejected the patch')
+            state = StateManager(run_dir / 'state.json')
+            state.fail(task['task_id'], QA_REJECTION)
+            if task.get('research'):
+                # The report restores the controller ledger over the QA ledger.
+                record = state.state['tasks'][task['task_id']]
+                dump(run_dir / 'qa-rejection.json', {'task_id': task['task_id'], **{
+                    k: record.get(k) for k in ('attempts', 'started_at', 'finished_at')}})
         outputs(publish_pr=False)
         return None
     # Detect any edits made during review after the recorded patch was applied.
@@ -575,17 +585,31 @@ def report(run_dir, mode):
     analysis = read(run_dir / 'analysis.json', {})
     context = read(run_dir / 'context.json', {})
     state = StateManager(run_dir / 'state.json')
+    task = read(run_dir / 'task.json')
+    rejection = read(run_dir / 'qa-rejection.json', {})
+    task_id = (task or {}).get('task_id')
+    reserved = state.state['tasks'].get(task_id, {})
+    research_task = bool(task and task.get('research'))
+    if (research_task and reserved.get('status') == 'running' and isinstance(rejection, dict)
+            and rejection.get('task_id') == task_id
+            and type(rejection.get('attempts')) is int and rejection['attempts'] == reserved.get('attempts')
+            and reserved.get('started_at') and rejection.get('started_at') == reserved['started_at']
+            and isinstance(rejection.get('finished_at'), str)
+            and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?\+00:00', rejection['finished_at'])):
+        reserved.update(status='failed', error=QA_REJECTION, finished_at=rejection['finished_at'])
     for filename in ('issue-state.json', 'pr-state.json'):
         snapshot = read(run_dir / filename)
         if snapshot:
             for field in ('findings', 'publications', 'tasks'):
                 for key, item in snapshot.get(field, {}).items():
+                    # Issue publication predates QA and cannot advance the reserved task.
+                    if research_task and filename == 'issue-state.json' and field == 'tasks' and key == task_id:
+                        continue
                     current = state.state[field].get(key, {})
                     if current.get('status') != 'completed' or item.get('status') == 'completed':
                         state.state[field][key] = item
     state.save()
     job_results = json.loads(os.environ.get('WORKFLOW_JOB_RESULTS', '{}'))
-    task = read(run_dir / 'task.json')
     qa = read(run_dir / 'qa-tests.json', {})
     jobs_passed = all(item.get('result') not in ('failure', 'cancelled') for item in job_results.values())
     role_statuses = dict(analysis.get('agents', {}))

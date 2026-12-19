@@ -189,3 +189,43 @@ def test_resumed_feature_publishes_original_proposal_not_new_ranking(tmp_path, m
     ledger = StateManager(folder / 'state.json')
     assert task_id in ledger.state['findings']
     assert all('New top ranked' not in str(write) for write in client.write_log)
+
+
+@pytest.mark.parametrize('case', ['rejected', 'other-task', 'older-attempt', 'other-start', 'published'])
+def test_research_report_restores_only_matching_qa_rejection(tmp_path, monkeypatch, case):
+    monkeypatch.delenv('GITHUB_STEP_SUMMARY', raising=False)
+    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
+    task = {'task_id': 'experiment', 'research': {'week': '2026-W50'}}
+    ledger = StateManager(tmp_path / 'state.json')
+    ledger.begin('experiment')
+    ledger.state['tasks']['experiment']['specification'] = task
+    ledger.state['research_reservations'] = {'2026-12-07': {'calls': 2, 'cents': 100}}
+    ledger.save()
+    orchestrator.dump(tmp_path / 'task.json', task)
+    orchestrator.dump(tmp_path / 'outputs/qa-reviewer.json', {'agent': 'qa-reviewer', 'status': 'ok',
+        'summary': 'Reviewed.', 'findings': [], 'features': [], 'task': None})
+    qa = StateManager(ledger.path)
+    qa.state['research_reservations'].clear()
+    qa.save()
+    assert orchestrator.finalize(tmp_path) is None
+    failed = StateManager(ledger.path).state['tasks']['experiment']
+    assert failed['status'] == 'failed'
+
+    # Restore the controller reservation and replay the earlier issue snapshot.
+    orchestrator.dump(tmp_path / 'issue-state.json', ledger.state)
+    current = ledger.state['tasks']['experiment']
+    if case == 'older-attempt':
+        current['attempts'] += 1
+    if case == 'other-start':
+        current['started_at'] += 'Z'
+    if case == 'other-task':
+        orchestrator.dump(tmp_path / 'task.json', dict(task, task_id='another'))
+    ledger.save()
+    if case == 'published':
+        orchestrator.dump(tmp_path / 'pr-state.json', {'tasks': {'experiment': {'status': 'completed'}}})
+    report = orchestrator.report(tmp_path, 'daily')
+    restored = StateManager(ledger.path).state
+    assert restored['research_reservations'] == ledger.state['research_reservations']
+    expected = {'rejected': failed, 'published': {'status': 'completed'}}.get(case, current)
+    assert restored['tasks'] == {'experiment': expected}
+    assert report['unfinished_tasks'] == ({} if case == 'published' else restored['tasks'])
