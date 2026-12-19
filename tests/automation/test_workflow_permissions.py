@@ -223,13 +223,14 @@ def test_only_pinned_container_summary_reaches_runner(tmp_path):
     output = tmp_path / 'output'
     env = dict(os.environ, HEAD_SHA=head, EVALUATE='false', GITHUB_WORKSPACE=str(tmp_path),
                RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(output))
-    script = 'docker() { printf "%s" "$RESULT"; return "$EXIT"; }\n' + verify['run']
+    script = 'docker() { printf "%b" "$RESULT"; return "$EXIT"; }\n' + verify['run']
     expected = f'summary={head}:42'
     for result, status in [(expected, 1), ('', 0), (expected + '\nextra=value', 0),
-                           ('summary=' + 'b' * 40 + ':42', 0), (expected + '0' * 1000, 0), (expected, 0)]:
+                           ('summary=' + 'b' * 40 + ':42', 0), (expected + '0' * 1000, 0),
+                           (expected + '\n' * 100 + 'extra', 0), (expected + r'\0', 0), (expected, 0)]:
         output.write_text('')
         proc = subprocess.run(['bash', '-eo', 'pipefail', '-c', script],
-                              env=dict(env, RESULT=result, EXIT=str(status)))
+                              env=dict(env, RESULT=result + '\n', EXIT=str(status)))
         success = not status and result == expected
         assert (proc.returncode == 0) == success
         assert output.read_text() == (expected + '\n' if success else '')

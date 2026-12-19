@@ -128,13 +128,15 @@ jobs:
       run: |
         [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
         # Keep container logs out of the runner's workflow-command parser.
-        summary=$(docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+        docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
           --security-opt=no-new-privileges --env HEAD_SHA --env EVALUATE \
           --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/controller,readonly" \
           --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
           python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 \
-          bash /controller/automation/research_preflight.sh 2>"$RUNNER_TEMP/preflight.log" | head -c 128)
+          bash /controller/automation/research_preflight.sh 2>"$RUNNER_TEMP/preflight.log" | head -c 128 > "$RUNNER_TEMP/summary"
+        IFS= read -r summary < "$RUNNER_TEMP/summary"
         [[ "$summary" =~ ^summary=${HEAD_SHA}:[1-9][0-9]{0,8}$ ]]
+        printf '%s\n' "$summary" | cmp -s - "$RUNNER_TEMP/summary"
         echo "$summary" >> "$GITHUB_OUTPUT"
   checks:
     needs: [gate, research-preflight]
