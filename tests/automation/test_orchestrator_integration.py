@@ -38,15 +38,22 @@ def test_prepare_uses_repository_scoped_api_paths(tmp_path, monkeypatch):
     assert context['errors'] == []
 
 
-@pytest.mark.parametrize('conclusion', ['success', 'failure', 'cancelled'])
-def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, monkeypatch, conclusion):
+@pytest.mark.parametrize('conclusion,problem', [
+    ('success', None), ('failure', None), ('cancelled', None),
+    ('success', 'missing'), ('success', 'ambiguous'), ('success', 'oversized'),
+])
+def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, monkeypatch, conclusion, problem):
     import urllib.request
     ledger = {'version': 1, 'tasks': {'done': {'status': 'completed', 'attempts': 1},
                                    'pending': {'status': 'running', 'attempts': 1}},
               'findings': {}, 'publications': {}, 'history': []}
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w') as archive:
-        archive.writestr('state.json', json.dumps(ledger))
+    with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        if problem != 'missing':
+            padding = ' ' * 2_000_001 if problem == 'oversized' else ''
+            archive.writestr('state.json', json.dumps(ledger) + padding)
+        if problem == 'ambiguous':
+            archive.writestr('.ai-run/state.json', json.dumps(ledger))
     class API:
         def request(self, method, path):
             if path.startswith('/repos/simparya/ChinesePoker/actions/artifacts?'):
@@ -69,6 +76,10 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
         monkeypatch.delenv(key, raising=False)
     folder = tmp_path / 'run'
     orchestrator.restore(folder)
+    if problem:
+        assert orchestrator.read(folder / 'restore-warning.json')['state_restored'] is False
+        return
+    assert not (folder / 'restore-warning.json').exists()
     recovered = StateManager(folder / 'state.json')
     assert recovered.state['tasks']['done']['status'] == 'completed'
     assert not recovered.begin('done')

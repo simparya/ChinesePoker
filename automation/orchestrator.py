@@ -549,7 +549,7 @@ def restore(run_dir):
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 candidates = [n for n in archive.namelist() if n in ('state.json', '.ai-run/state.json')]
                 if len(candidates) != 1 or archive.getinfo(candidates[0]).file_size > 2000000:
-                    continue
+                    raise ValueError("Expected one bounded ledger in the trusted state archive")
                 dump(run_dir / 'state.json', json.loads(archive.read(candidates[0])))
                 StateManager(run_dir / 'state.json')
                 return
