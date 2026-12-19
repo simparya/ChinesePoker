@@ -126,7 +126,7 @@ def run_checks(run_dir, mode='daily', *, research=False):
         scanners = scan(core.ROOT)
         quality = run_gate(core.ROOT, mode)
     result = {'tests': {'returncode': code, 'count': total, 'failed_ids': sorted(failed),
-                        'passed': code == 0 and total > 0 and skipped == 0, 'skipped': skipped,
+                        'passed': code == 0 and total > 0 and not failed and skipped == 0, 'skipped': skipped,
                         'actionable_failure': code == 1 and bool(failed)},
               'scanners': scanners, 'quality_gate': quality,
               'source_digest': source_digest(core.ROOT)}

@@ -202,3 +202,18 @@ def test_research_stops_before_experimental_tests_on_independent_failure(tmp_pat
     with pytest.raises(SystemExit) as stopped:
         budget.run_checks(tmp_path, research=True)
     assert stopped.value.code == code
+
+
+def test_research_rejects_failing_junit_even_when_process_exits_zero(tmp_path, monkeypatch):
+    from automation import budget, qa_gate, security_scan
+    monkeypatch.setattr(security_scan, 'scan', lambda root: CHECKS['scanners'])
+    monkeypatch.setattr(qa_gate, 'run_gate', lambda root, mode: CHECKS['quality_gate'])
+    monkeypatch.setattr(budget, 'source_digest', lambda root: SHA)
+
+    def fake_pytest(*args, **kwargs):
+        (tmp_path / 'preflight-tests.xml').write_text(
+            '<testsuite><testcase name="failure"><failure/></testcase></testsuite>')
+        return SimpleNamespace(returncode=0, communicate=lambda timeout: None)
+
+    monkeypatch.setattr(budget.subprocess, 'Popen', fake_pytest)
+    assert not research.healthy(budget.run_checks(tmp_path, research=True))
