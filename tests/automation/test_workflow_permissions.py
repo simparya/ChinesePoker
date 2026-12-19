@@ -129,12 +129,13 @@ def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_pa
     assert setup['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
                             'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}'}
     verify = next(step for step in checks if step.get('id') == 'verify')
-    assert verify['env'] == {'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}',
+    assert verify['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
+                             'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}',
                              'EVALUATE': '${{ needs.gate.outputs.research_evaluate }}'}
     assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 2
     assert 'cache: pip' not in (ROOT / '.github/workflows/ai-budget.yml').read_text()
     script = (ROOT / 'automation/research_preflight.sh').read_text()
-    draft = script.split('if [[ "$EVALUATE" != true ]]; then', 1)[1].split('  fi', 1)[0]
+    draft = script.split('if [[ "$1" == research && "$EVALUATE" != true ]]; then', 1)[1].split('  fi', 1)[0]
     assert 'requirements-dev.txt' in draft and 'mypy --config-file' in draft
     assert script.index('git checkout --detach') < script.index(draft) < script.index('budget research-checks')
     assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
@@ -221,16 +222,36 @@ def test_only_pinned_container_summary_reaches_runner(tmp_path):
     verify = next(step for step in steps if step.get('id') == 'verify')
     head = 'a' * 40
     output = tmp_path / 'output'
-    env = dict(os.environ, HEAD_SHA=head, EVALUATE='false', GITHUB_WORKSPACE=str(tmp_path),
+    main = 'c' * 40
+    report = tmp_path / 'report'
+    env = dict(os.environ, MAIN_SHA=main, HEAD_SHA=head, EVALUATE='false',
+               GITHUB_STEP_SUMMARY=str(report), GITHUB_WORKSPACE=str(tmp_path),
                RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(output))
-    script = 'docker() { printf "%b" "$RESULT"; return "$EXIT"; }\n' + verify['run']
-    expected = f'summary={head}:42'
+    script = """
+    docker() {
+        if [[ "${!#}" == baseline ]]; then
+            printf '%b' "$RESULT"
+            return "$EXIT"
+        fi
+        printf 'summary=%s:999\\n' "$HEAD_SHA"
+        return "$TIP_EXIT"
+    }
+    """ + verify['run']
+    expected = f'summary={main}:42'
     for result, status in [(expected, 1), ('', 0), (expected + '\nextra=value', 0),
-                           ('summary=' + 'b' * 40 + ':42', 0), (expected + '0' * 1000, 0),
+                           ('summary=' + head + ':42', 0), (expected + '0' * 1000, 0),
                            (expected + '\n' * 100 + 'extra', 0), (expected + r'\0', 0), (expected, 0)]:
         output.write_text('')
         proc = subprocess.run(['bash', '-eo', 'pipefail', '-c', script],
-                              env=dict(env, RESULT=result + '\n', EXIT=str(status)))
+                              env=dict(env, RESULT=result + '\n', EXIT=str(status), TIP_EXIT='0'))
         success = not status and result == expected
         assert (proc.returncode == 0) == success
-        assert output.read_text() == (expected + '\n' if success else '')
+        assert output.read_text() == (f'summary={head}:{main}:42\n' if success else '')
+    for code, reason in [(125, 'container startup'), (21, 'dependency installation'), (22, 'type check'),
+                         (23, 'tests'), (24, 'quality gate'), (25, 'security scan')]:
+        output.write_text('')
+        report.write_text('')
+        proc = subprocess.run(['bash', '-eo', 'pipefail', '-c', script],
+                              env=dict(env, RESULT=expected + '\n', EXIT='0', TIP_EXIT=str(code)))
+        assert proc.returncode != 0 and not output.read_text()
+        assert report.read_text() == f'Research preflight failed — research — {reason}\n'

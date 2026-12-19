@@ -142,14 +142,15 @@ def test_isolated_checks_transfer_only_pinned_success(tmp_path, monkeypatch):
     monkeypatch.setattr(core, 'outputs', lambda **values: output.update(values))
     monkeypatch.setattr(core, 'git', lambda *args: SHA)
 
-    def run_checks(folder, mode):
+    def run_checks(folder, mode, *, research):
+        assert research
         core.dump(folder / 'state.json', {'research_reservations': {}})
         return result
 
     monkeypatch.setattr(budget, 'run_checks', run_checks)
     budget.research_checks(worker)
     assert output == {'summary': SHA + ':42'}
-    monkeypatch.setenv('RESEARCH_SUMMARY', output['summary'])
+    monkeypatch.setenv('RESEARCH_SUMMARY', SHA + ':' + output['summary'])
     budget.accept_research_checks(ledger)
     assert research.healthy(core.read(ledger / 'checks.json'))
     assert (ledger / 'state.json').read_bytes() == original
@@ -165,7 +166,8 @@ def test_isolated_checks_transfer_only_pinned_success(tmp_path, monkeypatch):
 def test_research_controller_rejects_unbound_results(tmp_path, monkeypatch, summary):
     from automation import budget
     core.dump(tmp_path / 'context.json', {'base_sha': SHA})
-    monkeypatch.setenv('RESEARCH_SUMMARY', summary)
+    monkeypatch.setattr(core, 'git', lambda *args: SHA)
+    monkeypatch.setenv('RESEARCH_SUMMARY', SHA + ':' + summary)
     with pytest.raises(ValueError, match='research preflight'):
         budget.accept_research_checks(tmp_path)
     assert not (tmp_path / 'checks.json').exists()
@@ -189,3 +191,14 @@ def test_research_context_reads_frozen_git_data_from_pinned_controller(tmp_path,
     monkeypatch.setenv('RESEARCH_MAIN_SHA', SHA)
     with pytest.raises(ValueError, match='Unpinned'):
         core.prepare(tmp_path, 'daily')
+
+
+@pytest.mark.parametrize('failure,code', [('scanner', 25), ('quality', 24)])
+def test_research_stops_before_experimental_tests_on_independent_failure(tmp_path, monkeypatch, failure, code):
+    from automation import budget, qa_gate, security_scan
+    monkeypatch.setattr(security_scan, 'scan', lambda root: {} if failure == 'scanner' else CHECKS['scanners'])
+    monkeypatch.setattr(qa_gate, 'run_gate', lambda root, mode: {'passed': False})
+    monkeypatch.setattr(budget.subprocess, 'Popen', lambda *a, **kw: pytest.fail('unexpected test execution'))
+    with pytest.raises(SystemExit) as stopped:
+        budget.run_checks(tmp_path, research=True)
+    assert stopped.value.code == code

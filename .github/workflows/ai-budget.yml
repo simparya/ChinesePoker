@@ -119,25 +119,49 @@ jobs:
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: '22'
-    - name: Run frozen research code without runner credentials or writable host mounts
+    - name: Verify the trusted baseline and separately test the frozen tip
       id: verify
       shell: bash
       env:
+        MAIN_SHA: ${{ needs.gate.outputs.main_sha }}
         HEAD_SHA: ${{ needs.gate.outputs.base_sha }}
         EVALUATE: ${{ needs.gate.outputs.research_evaluate }}
       run: |
-        [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
-        # Keep container logs out of the runner's workflow-command parser.
-        docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
-          --security-opt=no-new-privileges --env HEAD_SHA --env EVALUATE \
-          --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/controller,readonly" \
-          --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
-          python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 \
-          bash /controller/automation/research_preflight.sh 2>"$RUNNER_TEMP/preflight.log" | head -c 128 > "$RUNNER_TEMP/summary"
-        IFS= read -r summary < "$RUNNER_TEMP/summary"
-        [[ "$summary" =~ ^summary=${HEAD_SHA}:[1-9][0-9]{0,8}$ ]]
-        printf '%s\n' "$summary" | cmp -s - "$RUNNER_TEMP/summary"
-        echo "$summary" >> "$GITHUB_OUTPUT"
+        fail_preflight() {
+          case "$1" in
+            20) reason='checkout' ;;
+            21) reason='dependency installation' ;;
+            22) reason='type check' ;;
+            23) reason='tests' ;;
+            24) reason='quality gate' ;;
+            25) reason='security scan' ;;
+            26) reason='invalid evidence' ;;
+            125|126|127) reason='container startup' ;;
+            *) reason='runner or container failure' ;;
+          esac
+          echo "Research preflight failed — $phase — $reason" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Research preflight failed — $phase — $reason"
+          exit 1
+        }
+        run_preflight() {
+          docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+            --security-opt=no-new-privileges --env "HEAD_SHA=$1" --env EVALUATE \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/controller,readonly" \
+            --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
+            python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 \
+            bash /controller/automation/research_preflight.sh "$phase" 2>/dev/null
+        }
+        phase=baseline
+        [[ "$MAIN_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail_preflight 20
+        run_preflight "$MAIN_SHA" | head -c 128 > "$RUNNER_TEMP/summary" || fail_preflight "$?"
+        IFS= read -r summary < "$RUNNER_TEMP/summary" || fail_preflight 26
+        [[ "$summary" =~ ^summary=${MAIN_SHA}:([1-9][0-9]{0,8})$ ]] || fail_preflight 26
+        count=${BASH_REMATCH[1]}
+        printf '%s\n' "$summary" | cmp -s - "$RUNNER_TEMP/summary" || fail_preflight 26
+        # The experimental checkout can veto admission but cannot supply evidence.
+        phase=research
+        run_preflight "$HEAD_SHA" >/dev/null || fail_preflight "$?"
+        echo "summary=$HEAD_SHA:$MAIN_SHA:$count" >> "$GITHUB_OUTPUT"
   checks:
     needs: [gate, research-preflight]
     if: >-
