@@ -121,16 +121,20 @@ def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_pa
     import sys
 
     jobs = workflow('ai-budget.yml')['jobs']
-    checks, qa = (jobs[job]['steps'] for job in ('checks', 'qa'))
-    assert 'needs.gate.outputs.research_base && needs.gate.outputs.base_sha' in checks[0]['with']['ref']
+    checks, qa = (jobs[job]['steps'] for job in ('research-preflight', 'qa'))
+    assert checks[0]['with']['ref'] == '${{ needs.gate.outputs.base_sha }}'
     assert qa[0]['with']['ref'] == '${{ needs.gate.outputs.base_sha }}'
     setup = next(step for step in checks if 'git worktree add' in step.get('run', ''))
     assert setup['if'] == "needs.gate.outputs.research_base != ''"
     assert setup['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
                             'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}'}
     preflight = next(step for step in checks if 'mypy --config-file' in step.get('run', ''))
-    decide = next(step for step in checks if step.get('id') == 'decide')
-    assert checks.index(setup) < checks.index(preflight) < checks.index(decide)
+    verify = next(step for step in checks if step.get('id') == 'verify')
+    install = next(step for step in checks if 'requirements-dev.txt' in step.get('run', ''))
+    assert 'requirements-dev.txt' not in setup['run']
+    assert install['if'] == preflight['if']
+    assert "needs.gate.outputs.research_evaluate != 'true'" in install['if']
+    assert checks.index(setup) < checks.index(install) < checks.index(preflight) < checks.index(verify)
     assert not preflight.get('continue-on-error')
     assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
 
@@ -172,3 +176,30 @@ def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_pa
     assert git('rev-parse', 'HEAD') == frozen
     assert not (repo / 'requirements-dev.txt').exists()
     assert not git('status', '--porcelain')
+
+
+def test_research_preflight_cannot_share_the_budget_ledger():
+    jobs = workflow('ai-budget.yml')['jobs']
+    worker, controller = jobs['research-preflight'], jobs['checks']
+    assert worker['permissions'] == {'contents': 'read'}
+    assert worker['outputs'] == {'summary': '${{ steps.verify.outputs.summary }}'}
+    assert worker['needs'] == 'gate'
+    for step in worker['steps']:
+        assert 'artifact' not in step.get('uses', '')
+        assert 'state.json' not in str(step) and 'orchestrator restore' not in str(step)
+    assert 'research-preflight' in controller['needs']
+    assert "needs.research-preflight.result == 'success'" in controller['if']
+    assert "needs.research-preflight.result == 'skipped'" in controller['if']
+    steps = controller['steps']
+    assert 'needs.gate.outputs.main_sha' in steps[0]['with']['ref']
+    for step in steps:
+        cmd = step.get('run', '')
+        if 'pip install' in cmd or 'budget checks ' in cmd:
+            assert step['if'] == "needs.gate.outputs.research_base == ''"
+    accept = next(s for s in steps if 'accept-research-checks' in s.get('run', ''))
+    assert accept['env']['RESEARCH_SUMMARY'] == '${{ needs.research-preflight.outputs.summary }}'
+    assert steps.index(accept) < next(i for i, s in enumerate(steps) if s.get('id') == 'decide')
+    report = jobs['report']['steps']
+    downloads = [s for s in report if 'download-artifact' in s.get('uses', '')]
+    assert downloads[-1]['with']['name'] == 'ai-budget-reservation'
+    assert "steps.reservation.outcome == 'success'" in report[-1]['if']

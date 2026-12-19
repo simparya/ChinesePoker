@@ -128,3 +128,64 @@ def test_saturday_uses_merged_heads_and_recovers_an_integration_draft(tmp_path, 
     core.dump(tmp_path / 'benchmark.json', dict(report, challenger_sha='c' * 40))
     with pytest.raises(ValueError, match='stale'):
         research.integrate(core, args, config)
+
+
+def test_isolated_checks_transfer_only_pinned_success(tmp_path, monkeypatch):
+    from automation import budget
+    worker, ledger = tmp_path / 'worker', tmp_path / 'ledger'
+    worker.mkdir()
+    core.dump(ledger / 'context.json', {'base_sha': SHA})
+    core.dump(ledger / 'state.json', {'research_reservations': {'day': {'calls': 2}}})
+    original = (ledger / 'state.json').read_bytes()
+    result = dict(CHECKS, tests={'passed': True, 'count': 42, 'failed_ids': ['discard']})
+    output = {}
+    monkeypatch.setattr(core, 'outputs', lambda **values: output.update(values))
+    monkeypatch.setattr(core, 'git', lambda *args: SHA)
+
+    def run_checks(folder, mode):
+        core.dump(folder / 'state.json', {'research_reservations': {}})
+        return result
+
+    monkeypatch.setattr(budget, 'run_checks', run_checks)
+    budget.research_checks(worker)
+    assert output == {'summary': SHA + ':42'}
+    monkeypatch.setenv('RESEARCH_SUMMARY', output['summary'])
+    budget.accept_research_checks(ledger)
+    assert research.healthy(core.read(ledger / 'checks.json'))
+    assert (ledger / 'state.json').read_bytes() == original
+    output.clear()
+    result['quality_gate'] = {'passed': False}
+    with pytest.raises(SystemExit):
+        budget.research_checks(worker)
+    assert not output
+
+
+@pytest.mark.parametrize('summary', ['', 'b' * 40 + ':10', SHA + ':0', SHA + ':1\nstate=bad',
+                                     SHA + ':1000000000', SHA + ':-1', SHA + ':１'])
+def test_research_controller_rejects_unbound_results(tmp_path, monkeypatch, summary):
+    from automation import budget
+    core.dump(tmp_path / 'context.json', {'base_sha': SHA})
+    monkeypatch.setenv('RESEARCH_SUMMARY', summary)
+    with pytest.raises(ValueError, match='research preflight'):
+        budget.accept_research_checks(tmp_path)
+    assert not (tmp_path / 'checks.json').exists()
+
+
+def test_research_context_reads_frozen_git_data_from_pinned_controller(tmp_path, monkeypatch):
+    main = 'b' * 40
+    for key, value in {'AI_RESEARCH_MODE': 'true', 'RESEARCH_BASE': 'research/2026-49-pruning',
+                       'RESEARCH_MAIN_SHA': main, 'RESEARCH_HEAD_SHA': SHA}.items():
+        monkeypatch.setenv(key, value)
+    commands = {('rev-parse', 'HEAD'): main, ('rev-parse', SHA + '^{commit}'): SHA,
+                ('ls-tree', '-r', '--name-only', SHA): 'tests/test_research_candidate.py',
+                ('log', '-10', '--oneline', SHA): 'frozen history'}
+    monkeypatch.setattr(core, 'git', lambda *args: commands[args])
+    monkeypatch.setattr(core, 'client', lambda: SimpleNamespace(
+        list_issues=lambda **kw: [], list_pulls=lambda **kw: [], request=lambda *args: {}))
+    context = core.prepare(tmp_path, 'daily')
+    assert context['base_sha'] == SHA and context['github_observed']
+    assert context['tracked_files'] == ['tests/test_research_candidate.py']
+    assert context['recent_commits'] == 'frozen history'
+    monkeypatch.setenv('RESEARCH_MAIN_SHA', SHA)
+    with pytest.raises(ValueError, match='Unpinned'):
+        core.prepare(tmp_path, 'daily')

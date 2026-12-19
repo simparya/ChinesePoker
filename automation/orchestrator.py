@@ -86,12 +86,17 @@ def prepare(run_dir, mode):
     base = git('rev-parse', 'HEAD')
     research_base = os.environ.get('RESEARCH_BASE')
     if research_base:
-        from .research import INTEGRATION, enabled
-        if not enabled() or not INTEGRATION.fullmatch(research_base) or base != os.environ.get('RESEARCH_HEAD_SHA'):
+        from .research import INTEGRATION, SHA, enabled
+        head = os.environ.get('RESEARCH_HEAD_SHA', '')
+        if (not enabled() or not INTEGRATION.fullmatch(research_base) or not SHA.fullmatch(head)
+                or base != os.environ.get('RESEARCH_MAIN_SHA') or git('rev-parse', head + '^{commit}') != head):
             raise ValueError('Unpinned research checkout')
+        # Inspect the frozen commit as Git data. Never check it out in the ledger job.
+        base = head
 
     context = {'mode': mode, 'base_sha': base, 'repository': config.repository, 'base': research_base or config.default_branch,
-               'tracked_files': git('ls-files').splitlines(), 'recent_commits': git('log', '-10', '--oneline'),
+               'tracked_files': git('ls-tree', '-r', '--name-only', base).splitlines(),
+               'recent_commits': git('log', '-10', '--oneline', base),
                'unfinished_tasks': state.unfinished(), 'dry_run': config.dry_run, 'stage': config.stage,
                'github_observed': False, 'errors': []}
     try:
