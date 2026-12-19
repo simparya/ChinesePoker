@@ -54,10 +54,14 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
             archive.writestr('state.json', json.dumps(ledger) + padding)
         if problem == 'ambiguous':
             archive.writestr('.ai-run/state.json', json.dumps(ledger))
+    older = io.BytesIO()
+    with zipfile.ZipFile(older, 'w') as archive:
+        archive.writestr('state.json', json.dumps(ledger))
     class API:
         def request(self, method, path):
             if path.startswith('/repos/simparya/ChinesePoker/actions/artifacts?'):
-                return {'artifacts': [{'id': 15, 'expired': False, 'workflow_run': {'id': 42}}]}
+                return {'artifacts': [{'id': i, 'expired': False, 'workflow_run': {'id': 42}}
+                                      for i in (14, 15)]}
             assert path == '/repos/simparya/ChinesePoker/actions/runs/42'
             return {'conclusion': conclusion, 'head_branch': 'main', 'event': 'schedule',
                     'path': '.github/workflows/ai-daily-maintenance.yml',
@@ -65,7 +69,11 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     class Response(io.BytesIO):
         def __enter__(self): return self
         def __exit__(self, *args): self.close()
+    downloads = []
     def download(request, timeout):
+        downloads.append(request.full_url)
+        if request.full_url.endswith('/14/zip'):
+            return Response(older.getvalue())
         assert request.full_url == 'https://api.github.com/repos/simparya/ChinesePoker/actions/artifacts/15/zip'
         assert request.get_header('Authorization') == 'Bearer synthetic-read-credential'
         return Response(buffer.getvalue())
@@ -75,9 +83,18 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     for key in ('GH_TOKEN', 'GITHUB_TOKEN'):
         monkeypatch.delenv(key, raising=False)
     folder = tmp_path / 'run'
+    summary = tmp_path / 'summary'
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
     orchestrator.restore(folder)
     if problem:
-        assert orchestrator.read(folder / 'restore-warning.json')['state_restored'] is False
+        assert len(downloads) == 1
+        warning = orchestrator.read(folder / 'restore-warning.json')
+        assert warning['state_restored'] is False
+        assert (warning['run_id'], warning['artifact_id']) == (42, 15)
+        assert warning['reason'] == problem
+        assert 'artifact 15' in summary.read_text() and 'run 42' in summary.read_text()
+        assert 'synthetic-read-credential' not in summary.read_text()
+        assert not StateManager(folder / 'state.json').state['tasks']
         return
     assert not (folder / 'restore-warning.json').exists()
     recovered = StateManager(folder / 'state.json')

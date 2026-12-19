@@ -515,6 +515,7 @@ def restore(run_dir):
     if (run_dir / 'state.json').exists():
         StateManager(run_dir / 'state.json')  # Fail closed on corrupt ledger.
         return
+    checkpoint = {}
     try:
         api = client()
         artifacts = []
@@ -534,6 +535,7 @@ def restore(run_dir):
                 or run.get('path') not in ('.github/workflows/ai-daily-maintenance.yml', '.github/workflows/ai-weekly-development.yml')
                 or run.get('head_repository', {}).get('full_name') != Config.from_env().repository):
                 continue
+            checkpoint = {'run_id': int(run_id), 'artifact_id': int(artifact['id'])}
             # Download only via configured GitHub API, no arbitrary URL from artifact content.
             import urllib.request
             from .safe_http import open_artifact
@@ -545,16 +547,27 @@ def restore(run_dir):
             with open_artifact(urllib.request.Request(url, headers=headers), timeout=30) as response:
                 data = response.read(2000001)
             if len(data) > 2000000:
+                checkpoint['reason'] = 'oversized'
                 raise ValueError('State archive exceeds budget')
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 candidates = [n for n in archive.namelist() if n in ('state.json', '.ai-run/state.json')]
                 if len(candidates) != 1 or archive.getinfo(candidates[0]).file_size > 2000000:
-                    raise ValueError("Expected one bounded ledger in the trusted state archive")
+                    checkpoint['reason'] = ('missing' if not candidates else
+                                            'ambiguous' if len(candidates) > 1 else 'oversized')
+                    raise ValueError('Expected one bounded ledger in the trusted state archive')
                 dump(run_dir / 'state.json', json.loads(archive.read(candidates[0])))
                 StateManager(run_dir / 'state.json')
                 return
     except Exception as exc:
-        dump(run_dir / 'restore-warning.json', {'error': type(exc).__name__, 'state_restored': False})
+        dump(run_dir / 'restore-warning.json', {'error': type(exc).__name__, 'state_restored': False, **checkpoint})
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            source = (f" for artifact {checkpoint['artifact_id']} from run {checkpoint['run_id']}"
+                      if checkpoint else '')
+            reason = checkpoint.get('reason', 'restore failed')
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                summary.write(f"### Ledger recovery required{source} ({reason})\n\n"
+                              "Reconcile reservations and task history before resuming paid work. "
+                              "See Recovery and idempotence in `docs/agent-system/operations.md`.\n")
     StateManager(run_dir / 'state.json').save()
 
 

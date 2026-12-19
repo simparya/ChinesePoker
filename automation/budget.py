@@ -233,9 +233,12 @@ def decide(run_dir, mode):
     config = mode_config(Config.from_env(), mode); state = StateManager(run_dir / 'state.json')
     from . import research
     context = core.read(run_dir / 'context.json', {})
-    if research.enabled():
-        if (run_dir / 'restore-warning.json').exists():
-            context['github_observed'] = False
+    if (run_dir / 'restore-warning.json').exists():
+        decision = {'run_ai': False, 'allow_implementation': False, 'max_calls': 0, 'mode': mode,
+                    'role': 'feature-researcher' if research.enabled() else 'bug-hunter',
+                    'work_kind': 'research' if research.enabled() else 'maintenance',
+                    'reason': 'Restore blocked. Reconcile the ledger before resuming paid work.'}
+    elif research.enabled():
         decision = research.decision(
             context, core.read(run_dir / 'checks.json'), state, config, mode,
             key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
@@ -343,7 +346,7 @@ def report(run_dir, mode):
                  and all(v.get('status') == 'completed' and v.get('findings') == 0 for v in scanners.values()))
     if not (run_dir / 'analysis.json').exists():
         core.dump(run_dir / 'analysis.json', {'agents': {}, 'findings': [], 'features': [], 'errors': [],
-                    'complete': checks_ok and not budget['run_ai']})
+                    'complete': checks_ok and not budget['run_ai'] and not (run_dir / 'restore-warning.json').exists()})
     result = core.report(run_dir, mode)
     result['budget'] = budget
     result['deterministic_checks'] = checks

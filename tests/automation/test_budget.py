@@ -246,3 +246,25 @@ def test_paid_job_reruns_are_blocked_before_every_model_call(tmp_path):
         assert subprocess.run(['bash','-c',steps[guard]['run']],env=env,capture_output=True).returncode==1
         env['GITHUB_RUN_ATTEMPT']='1'
         assert subprocess.run(['bash','-c',steps[guard]['run']],env=env,capture_output=True).returncode==0
+
+
+@pytest.mark.parametrize('research', ['true', 'false'])
+def test_restore_warning_blocks_decision_and_marks_report_incomplete(tmp_path, monkeypatch, research):
+    monkeypatch.delenv('GITHUB_STEP_SUMMARY', raising=False)
+    from automation import budget, orchestrator
+    monkeypatch.setenv('AI_RESEARCH_MODE', research)
+    monkeypatch.setenv('AI_AUTOMATION_ENABLED', 'true')
+    monkeypatch.setenv('AI_KEY_AVAILABLE', 'true')
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'schedule')
+    monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
+    orchestrator.dump(tmp_path / 'context.json', {'errors': [], 'base_sha': 'a' * 40})
+    orchestrator.dump(tmp_path / 'checks.json', checks(True))
+    orchestrator.dump(tmp_path / 'restore-warning.json', {'state_restored': False})
+    decision = budget.decide(tmp_path, 'daily')
+    assert not decision['run_ai'] and decision['max_calls'] == 0
+    assert 'ledger' in decision['reason']
+    assert 'budget' not in orchestrator.read(tmp_path / 'state.json')
+    orchestrator.dump(tmp_path / 'checks.json', checks())
+    report = budget.report(tmp_path, 'daily')
+    assert report['checks_passed'] and not report['completed']
+    assert report['ai_call_ceiling'] == 0
