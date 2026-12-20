@@ -531,3 +531,55 @@ test('clearing session totals requires confirmation and leaves the current arran
   assert.equal(e.roundWins.textContent, '0 / 1');
   assert.equal(e.middleWins.textContent, '1 / 1');
 });
+
+function dealerScores(h) {
+  return h.elements.dealerScores.children.map(row => row.children.map(cell => cell.textContent));
+}
+
+test('dealer comparison groups reveals by dealt level and separates balanced fallback', async () => {
+  const h = harness();
+  const win = revealed();
+  win.score.comparisons = [[false, false, true]];
+  win.score.dealer_wins = 1;
+  await h.deal({...dealt(), difficulty: 'Expert'});
+  h.elements.difficulty.value = 'Easy';
+  h.reply(win);
+  await h.elements.submit.click();
+  await h.deal({...dealt(13), difficulty: 'Expert', fallback: true});
+  h.reply(revealed());
+  await h.elements.submit.click();
+  await h.deal({...dealt(26), difficulty: 'Expert'});
+  h.reply(revealed());
+  await h.elements.submit.click();
+  await h.deal({...dealt(39), difficulty: 'Medium'});
+  h.reply(win);
+  await h.elements.submit.click();
+  assert.deepEqual(dealerScores(h), [
+    ['Expert', '1 / 2', '1.50 / 3'],
+    ['Balanced fallback', '0 / 1', '1.00 / 3'],
+    ['Medium', '1 / 1', '2.00 / 3'],
+  ]);
+  assert.equal(h.elements.roundWins.textContent, '2 / 4');
+  assert.equal(h.elements.rowAverage.textContent, '1.50 / 3');
+  assert.equal(h.calls.length, 8);
+});
+
+test('dealer comparison excludes failed and abandoned hands and clears with session stats', async () => {
+  const h = harness();
+  await h.deal();
+  h.reply(revealed());
+  await h.elements.submit.click();
+  await h.deal({...dealt(13), difficulty: 'Hard'});
+  h.reply({error: 'Invalid arrangement'}, false);
+  await h.elements.submit.click();
+  await h.deal({...dealt(26), difficulty: 'Easy'});
+  h.confirm(false);
+  h.elements.clearSession.click();
+  assert.deepEqual(dealerScores(h), [['Medium', '0 / 1', '1.00 / 3']]);
+  h.confirm(true);
+  h.elements.clearSession.click();
+  assert.deepEqual(dealerScores(h), []);
+  h.reply(revealed());
+  await h.elements.submit.click();
+  assert.deepEqual(dealerScores(h), [['Easy', '0 / 1', '1.00 / 3']]);
+});
