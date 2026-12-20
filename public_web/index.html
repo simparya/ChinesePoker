@@ -87,6 +87,11 @@ small{font:12px system-ui}
 .session-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .session-heading h2{font-size:24px}
 #clearSession{font-size:13px;padding:6px 10px;min-height:38px}
+#session details{border-top:1px solid var(--line);margin-top:16px}
+#session summary{padding-top:12px;cursor:pointer;color:var(--gold);font-weight:600}
+#session table{margin:6px 0 0;font-variant-numeric:tabular-nums}
+#session tr>:not(:first-child){text-align:right}
+#session tbody th{color:var(--ivory);font-weight:500}
 #session dl{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin:12px 0 0}
 #session dl div{padding-left:10px;border-left:2px solid var(--line)}
 #session dl div:first-child{grid-column:span 2}
@@ -123,6 +128,8 @@ caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
   #session dl div{grid-column:span 2}
   #session dl div:nth-child(-n+2){grid-column:span 3}
   #session dd{font-size:19px}
+  #session dl div{display:flex;flex-direction:column}
+  #session dt{flex:1}
   header{height:66px}.brand{font-size:19px;gap:4px}.brand svg{width:25px}
   nav{gap:16px}nav button{font-size:13px;gap:5px}nav svg{display:none}
   .hero{display:flex;min-height:0;flex-direction:column;padding:8px 0 26px;text-align:center}
@@ -273,6 +280,13 @@ caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
     <div><dt>Middle wins</dt><dd id="middleWins"></dd></div>
     <div><dt>Back wins</dt><dd id="backWins"></dd></div>
   </dl>
+  <details>
+    <summary>Compare dealers</summary>
+    <table aria-label="Your session results by dealer">
+      <thead><tr><th scope="col">Dealer</th><th scope="col">Rounds won</th><th scope="col">Avg. rows won</th></tr></thead>
+      <tbody id="dealerScores"></tbody>
+    </table>
+  </details>
 </section>
 <section id="results" hidden></section>
 </main>
@@ -287,7 +301,7 @@ caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
   <p>Row labels update as you swap. Check layout flags conflicts without showing the dealer’s cards. Copies A and B can share a row. Five of a kind is forbidden at this table.</p>
   <h3>3. Reveal both hands</h3>
   <p>Win at least two matching rows to win the round. The dealer wins ties. Review each explanation or download the completed round as JSON.</p>
-  <p>Rounds expire after two hours. Session stats include revealed rounds across all dealer levels. Refreshing clears the hand and stats.</p>
+  <p>Rounds expire after two hours. Compare dealers shows your results for each dealer you faced. Balanced fallback rounds count separately. Refreshing clears the hand and stats.</p>
 </dialog>
 <dialog id="lab" aria-labelledby="labTitle">
   <form method="dialog"><button aria-label="Close dealer lab">✕</button></form>
@@ -386,15 +400,41 @@ $('check').onclick=async()=>{
   catch(e){$('status').textContent=e.message}
   finally{lock(false)}
 };
-$('deal').onclick=async()=>{if(token&&!revealed&&!confirm('Leave this arrangement and deal a new round?'))return;lock(true);$('status').textContent='Dealing and arranging the AI hands…';try{const d=await api('/api/new',{difficulty:$('difficulty').value});clearValidation();const dealer=d.fallback?'Balanced fallback':d.difficulty+' dealer';$('activeDealer').textContent=dealer;rows=d.rows;roundRules=d.rules||null;initialRows=snapshot(rows);history=[];token=d.token;picked=null;revealed=false;$('game').hidden=false;$('dealLabel').textContent='New hand';$('levelLabel').textContent='Next dealer';$('results').hidden=true;$('results').replaceChildren();$('submit').hidden=false;$('instructions').textContent='Tap two cards to swap. Undo a change or reset to your starting hand.';render();$('status').textContent=`${dealer} · Your cards are ready.`}catch(e){$('status').textContent=e.message}finally{lock(false)}};
+let roundDealer;
+$('deal').onclick=async()=>{if(token&&!revealed&&!confirm('Leave this arrangement and deal a new round?'))return;lock(true);$('status').textContent='Dealing and arranging the AI hands…';try{const d=await api('/api/new',{difficulty:$('difficulty').value});clearValidation();roundDealer=d.fallback?'Balanced fallback':d.difficulty;
+const dealer=d.fallback?roundDealer:roundDealer+' dealer';$('activeDealer').textContent=dealer;rows=d.rows;roundRules=d.rules||null;initialRows=snapshot(rows);history=[];token=d.token;picked=null;revealed=false;$('game').hidden=false;$('dealLabel').textContent='New hand';$('levelLabel').textContent='Next dealer';$('results').hidden=true;$('results').replaceChildren();$('submit').hidden=false;$('instructions').textContent='Tap two cards to swap. Undo a change or reset to your starting hand.';render();$('status').textContent=`${dealer} · Your cards are ready.`}catch(e){$('status').textContent=e.message}finally{lock(false)}};
 function emptySession() {
-  return {rounds: 0, wins: 0, rows: [0, 0, 0]};
+  return {rounds: 0, wins: 0, rows: [0, 0, 0], dealers: new Map()};
 }
 let sessionStats = emptySession();
+function recordDealerResult(won, roundWon) {
+  const dealers = sessionStats.dealers;
+  const stats = dealers.get(roundDealer) || {rounds: 0, wins: 0, rowsWon: 0};
+  stats.rounds++;
+  if (roundWon) stats.wins++;
+  stats.rowsWon += won;
+  dealers.set(roundDealer, stats);
+
+  const body = $('dealerScores');
+  body.replaceChildren();
+  for (const [dealer, result] of dealers) {
+    const row = document.createElement('tr');
+    const heading = document.createElement('th');
+    heading.scope = 'row';
+    heading.textContent = dealer;
+    const rounds = document.createElement('td');
+    rounds.textContent = result.wins + ' / ' + result.rounds;
+    const average = document.createElement('td');
+    average.textContent = (result.rowsWon / result.rounds).toFixed(2) + ' / 3';
+    row.append(heading, rounds, average);
+    body.append(row);
+  }
+}
 function recordRound(comparisons, won) {
+  const roundWon = won >= 2;
   const stats = sessionStats;
   stats.rounds++;
-  if (won >= 2) stats.wins++;
+  if (roundWon) stats.wins++;
   const rowKeys = ['frontWins', 'middleWins', 'backWins'];
   rowKeys.forEach((key, i) => {
     if (!comparisons[i]) stats.rows[i]++;
@@ -403,11 +443,13 @@ function recordRound(comparisons, won) {
   const total = stats.rows.reduce((sum, wins) => sum + wins, 0);
   $('roundWins').textContent = stats.wins + ' / ' + stats.rounds;
   $('rowAverage').textContent = (total / stats.rounds).toFixed(2) + ' / 3';
+  recordDealerResult(won, roundWon);
   $('session').hidden = false;
 }
 $('clearSession').onclick = () => {
   if (busy || !confirm('Clear your session stats? Your current hand will stay on the table.')) return;
   sessionStats = emptySession();
+  $('dealerScores').replaceChildren();
   $('session').hidden = true;
   $('deal').focus();
 };
