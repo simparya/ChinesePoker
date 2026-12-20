@@ -54,6 +54,9 @@ The [Triple-Down Poker browser game](public_web/index.html) deals two 13-card
 hands from the same 104-card deck. It scores three matching rows and awards ties
 to the dealer. The browser shows live row categories, arrangement validation,
 undo and reset, and explanations and a JSON download after reveal.
+The session scorecard tracks rounds won, average rows won out of three, and
+wins by row across all dealer levels. Only revealed hands count. Clear stats
+keeps your current hand. Refreshing the page clears both the hand and totals.
 
 ```sh
 python -m pip install -r public_web/requirements.txt

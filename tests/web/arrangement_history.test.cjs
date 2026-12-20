@@ -477,3 +477,57 @@ test('a recovered round identifies the balanced fallback until the next deal', a
   await h.deal({...dealt(), difficulty: 'Expert'});
   assert.equal(h.elements.activeDealer.textContent, 'Expert dealer');
 });
+
+test('session counts revealed rounds once, with dealer ties and player wins by row', async () => {
+  const h = harness();
+  const e = h.elements;
+  assert.ok(e.session.hidden);
+  await h.deal();
+  h.reply({error: 'Invalid arrangement'}, false);
+  await e.submit.click();
+  assert.ok(e.session.hidden);
+  const loss = revealed();
+  loss.score.ties[0][0] = true;
+  h.reply(loss);
+  await e.submit.click();
+  assert.equal(e.session.hidden, false);
+  assert.equal(e.roundWins.textContent, '0 / 1');
+  assert.equal(e.rowAverage.textContent, '1.00 / 3');
+  await e.submit.onclick();
+  assert.equal(h.calls.length, 3);
+  await h.deal(dealt(13));
+  assert.equal(e.roundWins.textContent, '0 / 1');
+  const win = revealed();
+  win.score.comparisons = [[false, false, true]];
+  win.score.dealer_wins = 1;
+  h.reply(win);
+  await e.submit.click();
+  assert.equal(e.roundWins.textContent, '1 / 2');
+  assert.equal(e.rowAverage.textContent, '1.50 / 3');
+  assert.deepEqual([e.frontWins, e.middleWins, e.backWins].map(el => el.textContent),
+    ['1 / 2', '2 / 2', '0 / 2']);
+});
+
+test('clearing session totals requires confirmation and leaves the current arrangement intact', async () => {
+  const h = harness();
+  const e = h.elements;
+  await h.deal();
+  h.reply(revealed());
+  await e.submit.click();
+  await h.deal(dealt(13));
+  h.swap();
+  const layout = h.ids();
+  h.confirm(false);
+  e.clearSession.click();
+  assert.equal(e.session.hidden, false);
+  h.confirm(true);
+  e.clearSession.click();
+  assert.ok(e.session.hidden);
+  assert.deepEqual(h.ids(), layout);
+  assert.equal(e.undo.disabled, false);
+  assert.equal(h.calls.length, 3);
+  h.reply(revealed());
+  await e.submit.click();
+  assert.equal(e.roundWins.textContent, '0 / 1');
+  assert.equal(e.middleWins.textContent, '1 / 1');
+});
