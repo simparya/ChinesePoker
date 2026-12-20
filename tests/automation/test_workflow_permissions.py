@@ -96,3 +96,162 @@ def test_dynamic_model_timeout_and_call_ceiling_are_validated_before_execution(t
         result, output = execute(mode, minimum, 10)
         assert result.returncode == 0 and 'ready=true' in output
         assert 'agent_timeout_minutes=10' in output
+
+
+def test_static_checks_use_explicit_policy_before_tests_and_draft_approval():
+    steps = workflow('ai-pr-validation.yml')['jobs']['validate']['steps']
+    commands = [step.get('run', '') for step in steps]
+    install = next(i for i, cmd in enumerate(commands) if '-r requirements-dev.txt' in cmd)
+    pytest_index = next(i for i, cmd in enumerate(commands) if '-m pytest' in cmd)
+    for cmd in ('python -I -m ruff check --config pyproject.toml .',
+                'python -I -m mypy --config-file pyproject.toml'):
+        index = commands.index(cmd)
+        assert install < index < pytest_index and not steps[index].get('continue-on-error')
+    for name in ('ai-budget.yml', 'ai-engineering.yml'):
+        commands = [step.get('run', '') for step in workflow(name)['jobs']['qa']['steps']]
+        install = next(i for i, cmd in enumerate(commands) if '-r requirements-dev.txt' in cmd)
+        check = next(i for i, cmd in enumerate(commands) if 'orchestrator qa-check' in cmd)
+        finalize = next(i for i, cmd in enumerate(commands) if 'orchestrator finalize' in cmd)
+        assert install < check < finalize
+
+
+def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    jobs = workflow('ai-budget.yml')['jobs']
+    checks, qa = (jobs[job]['steps'] for job in ('research-preflight', 'qa'))
+    assert checks[0]['with']['ref'] == '${{ needs.gate.outputs.main_sha }}'
+    assert qa[0]['with']['ref'] == '${{ needs.gate.outputs.base_sha }}'
+    setup = next(step for step in qa if 'git worktree add' in step.get('run', ''))
+    assert setup['if'] == "needs.gate.outputs.research_base != ''"
+    assert setup['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
+                            'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}'}
+    verify = next(step for step in checks if step.get('id') == 'verify')
+    assert verify['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
+                             'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}',
+                             'EVALUATE': '${{ needs.gate.outputs.research_evaluate }}'}
+    assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 2
+    assert 'cache: pip' not in (ROOT / '.github/workflows/ai-budget.yml').read_text()
+    script = (ROOT / 'automation/research_preflight.sh').read_text()
+    draft = script.split('if [[ "$1" == research && "$EVALUATE" != true ]]; then', 1)[1].split('  fi', 1)[0]
+    assert 'requirements-dev.txt' in draft and 'mypy --config-file' in draft
+    assert script.index('git checkout --detach') < script.index(draft) < script.index('budget research-checks')
+    assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
+
+    # A frozen branch has its own controller and no development requirements.
+    repo = tmp_path / 'research'
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=repo, text=True).strip()
+
+    git('init', '-q')
+    git('config', 'user.name', 'Fixture')
+    git('config', 'user.email', 'fixture@example.org')
+    (repo / 'automation').mkdir()
+    (repo / 'automation/__init__.py').write_text('raise RuntimeError("frozen controller imported")')
+    (repo / 'requirements.txt').touch()
+    git('add', '.')
+    git('commit', '-qm', 'frozen')
+    frozen = git('rev-parse', 'HEAD')
+    (repo / 'automation/__init__.py').write_text('')
+    (repo / 'requirements-dev.txt').touch()
+    (repo / 'pyproject.toml').touch()
+    git('add', '.')
+    git('commit', '-qm', 'controller')
+    main = git('rev-parse', 'HEAD')
+    git('switch', '--detach', frozen)
+    env_file = tmp_path / 'env'
+    env = dict(os.environ, RUNNER_TEMP=str(tmp_path), GITHUB_WORKSPACE=str(repo),
+               GITHUB_ENV=str(env_file), HEAD_SHA=frozen, MAIN_SHA=main)
+    # Exercise the actual setup without installing dependencies or making network calls.
+    script = 'python() { test -f requirements-dev.txt && test -f pyproject.toml; }\n' + setup['run']
+    subprocess.run(['bash', '-ec', script], cwd=repo, env=env, check=True)
+    env.update(line.split('=', 1) for line in env_file.read_text().splitlines())
+    subprocess.run([sys.executable, '-c',
+                    'import automation, os; from pathlib import Path; '
+                    'assert Path(automation.__file__).parents[1] == Path(os.environ["RUNNER_TEMP"]) / "research-qa"; '
+                    'assert Path(os.environ["AI_RESEARCH_WORKSPACE"]) == Path.cwd()'],
+                   cwd=repo, env=env, check=True)
+    assert git('rev-parse', 'HEAD') == frozen
+    assert not (repo / 'requirements-dev.txt').exists()
+    assert not git('status', '--porcelain')
+
+
+def test_research_preflight_cannot_share_the_budget_ledger():
+    jobs = workflow('ai-budget.yml')['jobs']
+    worker, controller = jobs['research-preflight'], jobs['checks']
+    assert worker['permissions'] == {'contents': 'read'}
+    assert worker['outputs'] == {'summary': '${{ steps.verify.outputs.summary }}'}
+    assert worker['needs'] == 'gate'
+    for step in worker['steps']:
+        assert 'artifact' not in step.get('uses', '')
+        assert 'state.json' not in str(step) and 'orchestrator restore' not in str(step)
+    assert 'research-preflight' in controller['needs']
+    assert "needs.research-preflight.result == 'success'" in controller['if']
+    assert "needs.research-preflight.result == 'skipped'" in controller['if']
+    steps = controller['steps']
+    assert 'needs.gate.outputs.main_sha' in steps[0]['with']['ref']
+    for step in steps:
+        cmd = step.get('run', '')
+        if 'pip install' in cmd or 'budget checks ' in cmd:
+            assert step['if'] == "needs.gate.outputs.research_base == ''"
+    accept = next(s for s in steps if 'accept-research-checks' in s.get('run', ''))
+    assert accept['env']['RESEARCH_SUMMARY'] == '${{ needs.research-preflight.outputs.summary }}'
+    assert steps.index(accept) < next(i for i, s in enumerate(steps) if s.get('id') == 'decide')
+    reserve = next(s for s in steps if s.get('id') == 'reserve')
+    assert "hashFiles('.ai-run/restore-warning.json') == ''" in reserve['if']
+    assert reserve['with']['if-no-files-found'] == 'error'
+    for key in ('reservation_saved', 'run_ai'):
+        assert "steps.reserve.outcome == 'success'" in controller['outputs'][key]
+    report = jobs['report']['steps']
+    downloads = [s for s in report if 'download-artifact' in s.get('uses', '')]
+    assert downloads[-1]['with']['name'] == 'ai-budget-reservation'
+    assert "needs.checks.outputs.reservation_saved == 'true'" in downloads[-1]['if']
+    assert "needs.checks.outputs.reservation_saved == 'true'" in report[-1]['if']
+    assert "steps.reservation.outcome == 'success'" in report[-1]['if']
+
+
+def test_only_pinned_container_summary_reaches_runner(tmp_path):
+    import os
+    import subprocess
+
+    steps = workflow('ai-budget.yml')['jobs']['research-preflight']['steps']
+    verify = next(step for step in steps if step.get('id') == 'verify')
+    head = 'a' * 40
+    output = tmp_path / 'output'
+    main = 'c' * 40
+    report = tmp_path / 'report'
+    env = dict(os.environ, MAIN_SHA=main, HEAD_SHA=head, EVALUATE='false',
+               GITHUB_STEP_SUMMARY=str(report), GITHUB_WORKSPACE=str(tmp_path),
+               RUNNER_TEMP=str(tmp_path), GITHUB_OUTPUT=str(output))
+    script = """
+    docker() {
+        if [[ "${!#}" == baseline ]]; then
+            printf '%b' "$RESULT"
+            return "$EXIT"
+        fi
+        printf 'summary=%s:999\\n' "$HEAD_SHA"
+        return "$TIP_EXIT"
+    }
+    """ + verify['run']
+    expected = f'summary={main}:42'
+    for result, status in [(expected, 1), ('', 0), (expected + '\nextra=value', 0),
+                           ('summary=' + head + ':42', 0), (expected + '0' * 1000, 0),
+                           (expected + '\n' * 100 + 'extra', 0), (expected + r'\0', 0), (expected, 0)]:
+        output.write_text('')
+        proc = subprocess.run(['bash', '-eo', 'pipefail', '-c', script],
+                              env=dict(env, RESULT=result + '\n', EXIT=str(status), TIP_EXIT='0'))
+        success = not status and result == expected
+        assert (proc.returncode == 0) == success
+        assert output.read_text() == (f'summary={head}:{main}:42\n' if success else '')
+    for code, reason in [(125, 'container startup'), (21, 'dependency installation'), (22, 'type check'),
+                         (23, 'tests'), (24, 'quality gate'), (25, 'security scan')]:
+        output.write_text('')
+        report.write_text('')
+        proc = subprocess.run(['bash', '-eo', 'pipefail', '-c', script],
+                              env=dict(env, RESULT=expected + '\n', EXIT='0', TIP_EXIT=str(code)))
+        assert proc.returncode != 0 and not output.read_text()
+        assert report.read_text() == f'Research preflight failed — research — {reason}\n'

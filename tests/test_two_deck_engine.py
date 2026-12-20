@@ -1,11 +1,13 @@
 from itertools import combinations
+from numbers import Integral
 import numpy as np
 import pytest
 from game.cards import DECK, label, parse, validate_cards
 from game.deck import deal
 from game.hand_ranking import Rules, rank, BASE
-from game.layout import partitions, enumerate_layouts, valid
+from game.layout import partitions, enumerate_layouts, layout_feedback, valid
 from game.scoring import score_table
+from game.objective import verify_score
 from agents.opponent_simulator import arrange
 from agents.monte_carlo_optimizer import optimize, utilities
 
@@ -20,12 +22,147 @@ def test_physical_composition():
     assert all(sum(c%52==face for c in DECK)==2 for face in range(52))
     for c in DECK:
         assert parse(label(c))==c
-    with pytest.raises(ValueError): validate_cards([0,0])
-    with pytest.raises(ValueError): validate_cards([104])
     for seed in range(10):
         hands=deal(np.random.default_rng(seed))
         validate_cards([c for h in hands for c in h],52)
         assert all(len(h)==13 for h in hands)
+
+
+def test_card_generator_normalizes_numpy_integers():
+    cards = validate_cards((np.int64(c) for c in (0, 52, 103)), size=3)
+    assert cards == (0, 52, 103)
+    assert all(type(card) is int for card in cards)
+    assert label(np.int64(103)) == 'As-B'
+
+
+@pytest.mark.parametrize('text', ['AhA', 'Ah-Ax', 'Ah/A', 'ah-A', 'Ah-C'])
+def test_parse_rejects_noncanonical_physical_card_labels(text):
+    with pytest.raises(ValueError):
+        parse(text)
+
+
+@pytest.mark.parametrize('cards', [None, [True], [False], [1.0], ['1'], [-1], [104], [0, 0]])
+def test_invalid_physical_cards(cards):
+    with pytest.raises(ValueError):
+        validate_cards(cards)
+
+
+def test_negative_card_with_custom_less_than():
+    class Magnitude(int):
+        def __lt__(self, other):
+            return abs(self) < other
+
+    with pytest.raises(ValueError):
+        validate_cards([Magnitude(-1)])
+
+
+@pytest.mark.parametrize('card', [-1, 104])
+def test_card_bounds_ignore_subclass_comparisons(card):
+    class AlwaysInRange(int):
+        def __ge__(self, other):
+            return True
+
+        def __lt__(self, other):
+            return True
+
+    with pytest.raises(ValueError):
+        validate_cards([AlwaysInRange(card)])
+
+
+def test_card_identity_uses_integer_index_for_labels_and_duplicates():
+    class Misleading(int):
+        def __int__(self):
+            return 200
+
+        def __hash__(self):
+            return 200
+
+    card = Misleading(5)
+    ids = validate_cards([card])
+    assert ids == (5,) and type(ids[0]) is int
+    assert label(card) == '3d-A'
+    with pytest.raises(ValueError, match='repeated physical card'):
+        validate_cards([card, 5])
+
+
+def test_integral_without_index_is_rejected():
+    @Integral.register
+    class MissingIndex:
+        pass
+
+    with pytest.raises(ValueError, match='Physical card IDs'):
+        validate_cards([MissingIndex()])
+
+
+def test_layout_compares_normalized_dealt_ids():
+    class MimicsZero(int):
+        def __hash__(self):
+            return 0
+
+        def __eq__(self, other):
+            return other == 0
+
+    rows = ((0, 5, 10), (12, 13, 18, 23, 28), (32, 33, 34, 38, 41))
+    hand = sum(rows, ())
+    assert valid(hand, rows)
+    assert not valid((MimicsZero(1), *hand[1:]), rows)
+
+
+def test_layout_ranks_the_same_ids_it_checked():
+    class ChangingIndex(np.int64):
+        def __index__(self):
+            self.calls = getattr(self, 'calls', 0) + 1
+            return int(self) if self.calls == 1 else 0
+
+    rows = ((48, 49, 10), (12, 13, 18, 23, 28), (32, 33, 34, 38, 41))
+    hand = sum(rows, ())
+    # A pair of aces in front beats the middle pair of fives.
+    for check in (valid, layout_feedback):
+        card = ChangingIndex(48)
+        candidate = ((card, 49, 10), *rows[1:])
+        assert check(hand, candidate) == check(hand, rows)
+        assert card.calls == 1
+
+
+def test_reported_lengths_cannot_repartition_rows():
+    class Front(tuple):
+        def __len__(self):
+            return 3
+
+    class Middle(tuple):
+        def __len__(self):
+            return 5
+
+    hand = (0, 5, 10, 12, 13, 18, 23, 28, 32, 33, 34, 38, 41)
+    rows = (Front(hand[:2]), Middle(hand[2:8]), hand[8:])
+    assert not valid(hand, rows)
+    assert layout_feedback(hand, rows)[0]
+
+
+@pytest.mark.parametrize('players', [2, 4])
+def test_score_uses_only_validated_card_values(players):
+    from public_web.server import score_duel
+
+    class Alternating(np.int64):
+        def __index__(self):
+            self.calls = getattr(self, 'calls', 0) + 1
+            return 0 if self.calls % 2 else 48
+
+    hands = [tuple(range(i, i + 13)) for i in range(0, players * 13, 13)]
+    rows = [list(map(list, enumerate_layouts(h).layout(0))) for h in hands]
+    score = score_duel if players == 2 else score_table
+    expected = score(hands, rows, Rules())
+    rows[0][0][0] = Alternating(0)
+    assert score(hands, rows, Rules()) == expected
+    assert rows[0][0][0].calls == 1
+    rows[0][0][0] = Alternating(0)
+    assert verify_score(hands, rows, Rules(), expected) == expected
+    assert rows[0][0][0].calls == 1
+
+
+def test_wrong_card_count():
+    with pytest.raises(ValueError):
+        validate_cards([0, 52], size=3)
 
 
 def test_exact_all_72072_partitions():

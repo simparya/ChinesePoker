@@ -186,11 +186,14 @@ the experimental entry point, and the review criteria.
 | [automation/](automation/) and [.github/workflows/](.github/workflows/) | QA gates, governance, GitHub integration, scheduled maintenance, and opt-in research |
 | [tests/](tests/) and [docs/](docs/) | Regression tests, Node.js browser interaction tests, and operational guides |
 
-Run the full Python suite and supplemental QA checks with the development
-requirements installed. Install Node.js 22 for the browser checks.
+From the repository root, run Ruff across the repository and mypy on
+`game/cards.py`, then run the full Python suite and supplemental QA checks.
+Install Node.js 22 for the browser checks.
 
 ```sh
-python -m pip install -r requirements.txt -r automation/security-requirements.txt
+python -m pip install -r requirements.txt -r requirements-dev.txt -r automation/security-requirements.txt
+python -I -m ruff check --config pyproject.toml .
+python -I -m mypy --config-file pyproject.toml
 python -m pytest -q
 python -m automation.qa_gate --mode weekly
 ```

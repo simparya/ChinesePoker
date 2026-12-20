@@ -19,7 +19,8 @@ from .state_manager import StateManager
 from .validation import validate_agent_output, patch_digest, validate_manifest, SECRET_PATTERN
 from .weekly_pipeline import rank_features
 
-ROOT = Path(__file__).resolve().parents[1]
+# Research jobs import this controller from the pinned default branch.
+ROOT = Path(os.environ.get('AI_RESEARCH_WORKSPACE', Path(__file__).resolve().parents[1])).resolve()
 ROLES = ['orchestrator', 'repository-intelligence', 'bug-hunter', 'security-auditor',
          'github-issue-manager', 'debugging-agent', 'feature-researcher',
          'feature-developer', 'qa-reviewer', 'documentation-agent']
@@ -85,12 +86,17 @@ def prepare(run_dir, mode):
     base = git('rev-parse', 'HEAD')
     research_base = os.environ.get('RESEARCH_BASE')
     if research_base:
-        from .research import INTEGRATION, enabled
-        if not enabled() or not INTEGRATION.fullmatch(research_base) or base != os.environ.get('RESEARCH_HEAD_SHA'):
+        from .research import INTEGRATION, SHA, enabled
+        head = os.environ.get('RESEARCH_HEAD_SHA', '')
+        if (not enabled() or not INTEGRATION.fullmatch(research_base) or not SHA.fullmatch(head)
+                or base != os.environ.get('RESEARCH_MAIN_SHA') or git('rev-parse', head + '^{commit}') != head):
             raise ValueError('Unpinned research checkout')
+        # Inspect the frozen commit as Git data. Never check it out in the ledger job.
+        base = head
 
     context = {'mode': mode, 'base_sha': base, 'repository': config.repository, 'base': research_base or config.default_branch,
-               'tracked_files': git('ls-files').splitlines(), 'recent_commits': git('log', '-10', '--oneline'),
+               'tracked_files': git('ls-tree', '-r', '--name-only', base).splitlines(),
+               'recent_commits': git('log', '-10', '--oneline', base),
                'unfinished_tasks': state.unfinished(), 'dry_run': config.dry_run, 'stage': config.stage,
                'github_observed': False, 'errors': []}
     try:
@@ -378,15 +384,21 @@ def clean_qa_scanners(scanners):
     )
 
 
+def mypy_passed(result):
+    return (isinstance(result, dict) and result.get('status') == 'passed'
+            and type(result.get('returncode')) is int and result['returncode'] == 0)
+
+
 def qa_check(run_dir, mode='daily'):
     import sys
-    from .qa_gate import completed_tests, run_gate
+    from .qa_gate import completed_tests, run_gate, run_mypy
     from .security_scan import scan
     (run_dir / 'qa-tests.json').unlink(missing_ok=True)
     (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     # Never accept commands proposed by the coding agent for the trusted QA gate.
     targets = sorted(p.as_posix() for p in (ROOT / 'tests').rglob('test_*.py'))
     command = [sys.executable, '-m', 'pytest', *[str(Path(p).relative_to(ROOT)) for p in targets], '-q']
+    mypy = run_mypy(ROOT)
     results = [execute_test(command, ROOT, timeout=600)]
     change_list = read(run_dir / 'changes.json')
     quality = run_gate(ROOT, mode)
@@ -394,13 +406,18 @@ def qa_check(run_dir, mode='daily'):
     tests_passed = bool(targets) and all(r['returncode'] == 0 and completed_tests(r['output']) for r in results)
     value = {'patch_sha256': patch_digest(change_list),
              'tests': [{key: r[key] for key in ('command', 'returncode')} for r in results],
-             'quality_gate': quality, 'scanners': scanners,
-             'passed': tests_passed and quality['passed'] and clean_qa_scanners(scanners)}
+             'quality_gate': quality, 'mypy': mypy, 'scanners': scanners,
+             'passed': (tests_passed and quality['passed'] and mypy_passed(mypy)
+                        and clean_qa_scanners(scanners))}
     dump(run_dir / 'qa-tests.json', value)
     return value
 
 
+QA_REJECTION = 'Independent QA or tests rejected the patch'
+
+
 def finalize(run_dir):
+    (run_dir / 'qa-rejection.json').unlink(missing_ok=True)
     (run_dir / 'pr-manifest.json').unlink(missing_ok=True)
     task = read(run_dir / 'task.json'); context = read(run_dir / 'context.json')
     review = read(run_dir / 'outputs/qa-reviewer.json')
@@ -409,10 +426,17 @@ def finalize(run_dir):
     change_list = read(run_dir / 'changes.json', [])
     approved = (review['status'] == 'ok' and not review['findings'] and tests.get('passed') is True
                 and tests.get('quality_gate', {}).get('passed') is True
+                and mypy_passed(tests.get('mypy'))
                 and clean_qa_scanners(tests.get('scanners', {})))
     if not approved or tests.get('patch_sha256') != patch_digest(change_list):
         if task:
-            StateManager(run_dir / 'state.json').fail(task['task_id'], 'Independent QA or tests rejected the patch')
+            state = StateManager(run_dir / 'state.json')
+            state.fail(task['task_id'], QA_REJECTION)
+            if task.get('research'):
+                # The report restores the controller ledger over the QA ledger.
+                record = state.state['tasks'][task['task_id']]
+                dump(run_dir / 'qa-rejection.json', {'task_id': task['task_id'], **{
+                    k: record.get(k) for k in ('attempts', 'started_at', 'finished_at')}})
         outputs(publish_pr=False)
         return None
     # Detect any edits made during review after the recorded patch was applied.
@@ -422,7 +446,7 @@ def finalize(run_dir):
     if task.get('issue_number'):
         body += f'\n\nFixes #{task["issue_number"]}'
     body += ('\n\n## Internal QA\n\n'
-             '- Independent review, full pytest suite, and both security scans passed.\n'
+             '- Independent review, mypy, full pytest suite, and both security scans passed.\n'
              f'- Reviewed patch SHA-256: `{tests["patch_sha256"]}`.')
     for check in tests['quality_gate'].get('checks', []):
         body += f'\n- {check["name"]}: {check["status"]}'
@@ -501,6 +525,7 @@ def restore(run_dir):
     if (run_dir / 'state.json').exists():
         StateManager(run_dir / 'state.json')  # Fail closed on corrupt ledger.
         return
+    checkpoint = {}
     try:
         api = client()
         artifacts = []
@@ -520,6 +545,7 @@ def restore(run_dir):
                 or run.get('path') not in ('.github/workflows/ai-daily-maintenance.yml', '.github/workflows/ai-weekly-development.yml')
                 or run.get('head_repository', {}).get('full_name') != Config.from_env().repository):
                 continue
+            checkpoint = {'run_id': int(run_id), 'artifact_id': int(artifact['id'])}
             # Download only via configured GitHub API, no arbitrary URL from artifact content.
             import urllib.request
             from .safe_http import open_artifact
@@ -531,16 +557,27 @@ def restore(run_dir):
             with open_artifact(urllib.request.Request(url, headers=headers), timeout=30) as response:
                 data = response.read(2000001)
             if len(data) > 2000000:
+                checkpoint['reason'] = 'oversized'
                 raise ValueError('State archive exceeds budget')
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 candidates = [n for n in archive.namelist() if n in ('state.json', '.ai-run/state.json')]
                 if len(candidates) != 1 or archive.getinfo(candidates[0]).file_size > 2000000:
-                    continue
+                    checkpoint['reason'] = ('missing' if not candidates else
+                                            'ambiguous' if len(candidates) > 1 else 'oversized')
+                    raise ValueError('Expected one bounded ledger in the trusted state archive')
                 dump(run_dir / 'state.json', json.loads(archive.read(candidates[0])))
                 StateManager(run_dir / 'state.json')
                 return
     except Exception as exc:
-        dump(run_dir / 'restore-warning.json', {'error': type(exc).__name__, 'state_restored': False})
+        dump(run_dir / 'restore-warning.json', {'error': type(exc).__name__, 'state_restored': False, **checkpoint})
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            source = (f" for artifact {checkpoint['artifact_id']} from run {checkpoint['run_id']}"
+                      if checkpoint else '')
+            reason = checkpoint.get('reason', 'restore failed')
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                summary.write(f"### Ledger recovery required{source} ({reason})\n\n"
+                              "Reconcile reservations and task history before resuming paid work. "
+                              "See Recovery and idempotence in `docs/agent-system/operations.md`.\n")
     StateManager(run_dir / 'state.json').save()
 
 
@@ -548,17 +585,32 @@ def report(run_dir, mode):
     analysis = read(run_dir / 'analysis.json', {})
     context = read(run_dir / 'context.json', {})
     state = StateManager(run_dir / 'state.json')
+    task = read(run_dir / 'task.json')
+    rejection = read(run_dir / 'qa-rejection.json', {})
+    task_id = (task or {}).get('task_id')
+    reserved = state.state['tasks'].get(task_id, {})
+    research_task = bool(task and task.get('research'))
+    if (research_task and reserved.get('status') == 'running' and isinstance(rejection, dict)
+            and rejection.get('task_id') == task_id
+            and type(rejection.get('attempts')) is int and rejection['attempts'] == reserved.get('attempts')
+            and reserved.get('started_at') and rejection.get('started_at') == reserved['started_at']
+            and isinstance(rejection.get('finished_at'), str)
+            and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?\+00:00', rejection['finished_at'])):
+        reserved.update(status='failed', error=QA_REJECTION, finished_at=rejection['finished_at'])
     for filename in ('issue-state.json', 'pr-state.json'):
         snapshot = read(run_dir / filename)
         if snapshot:
             for field in ('findings', 'publications', 'tasks'):
                 for key, item in snapshot.get(field, {}).items():
                     current = state.state[field].get(key, {})
+                    # Issue publication predates QA and cannot advance research attempts.
+                    if (filename == 'issue-state.json' and field == 'tasks'
+                            and current.get('specification', {}).get('research')):
+                        continue
                     if current.get('status') != 'completed' or item.get('status') == 'completed':
                         state.state[field][key] = item
     state.save()
     job_results = json.loads(os.environ.get('WORKFLOW_JOB_RESULTS', '{}'))
-    task = read(run_dir / 'task.json')
     qa = read(run_dir / 'qa-tests.json', {})
     jobs_passed = all(item.get('result') not in ('failure', 'cancelled') for item in job_results.values())
     role_statuses = dict(analysis.get('agents', {}))
@@ -568,7 +620,7 @@ def report(run_dir, mode):
         role_statuses[path.stem] = response['status']
     completed = (analysis.get('complete', False) and jobs_passed and not context.get('errors')
                  and all(status == 'ok' for status in role_statuses.values()))
-    if task and not qa.get('passed'):
+    if task and (not qa.get('passed') or state.state['tasks'].get(task_id, {}).get('status') == 'failed'):
         completed = False
     value = {'mode': mode, 'completed': completed, 'job_results': {key: item.get('result') for key, item in job_results.items()}, 'agents': role_statuses,
              'files_analyzed_scope': len(context.get('tracked_files', [])),

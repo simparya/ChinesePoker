@@ -128,3 +128,92 @@ def test_saturday_uses_merged_heads_and_recovers_an_integration_draft(tmp_path, 
     core.dump(tmp_path / 'benchmark.json', dict(report, challenger_sha='c' * 40))
     with pytest.raises(ValueError, match='stale'):
         research.integrate(core, args, config)
+
+
+def test_isolated_checks_transfer_only_pinned_success(tmp_path, monkeypatch):
+    from automation import budget
+    worker, ledger = tmp_path / 'worker', tmp_path / 'ledger'
+    worker.mkdir()
+    core.dump(ledger / 'context.json', {'base_sha': SHA})
+    core.dump(ledger / 'state.json', {'research_reservations': {'day': {'calls': 2}}})
+    original = (ledger / 'state.json').read_bytes()
+    result = dict(CHECKS, tests={'passed': True, 'count': 42, 'failed_ids': ['discard']})
+    output = {}
+    monkeypatch.setattr(core, 'outputs', lambda **values: output.update(values))
+    monkeypatch.setattr(core, 'git', lambda *args: SHA)
+
+    def run_checks(folder, mode, *, research):
+        assert research
+        core.dump(folder / 'state.json', {'research_reservations': {}})
+        return result
+
+    monkeypatch.setattr(budget, 'run_checks', run_checks)
+    budget.research_checks(worker)
+    assert output == {'summary': SHA + ':42'}
+    monkeypatch.setenv('RESEARCH_SUMMARY', SHA + ':' + output['summary'])
+    budget.accept_research_checks(ledger)
+    assert research.healthy(core.read(ledger / 'checks.json'))
+    assert (ledger / 'state.json').read_bytes() == original
+    output.clear()
+    result['quality_gate'] = {'passed': False}
+    with pytest.raises(SystemExit):
+        budget.research_checks(worker)
+    assert not output
+
+
+@pytest.mark.parametrize('summary', ['', 'b' * 40 + ':10', SHA + ':0', SHA + ':1\nstate=bad',
+                                     SHA + ':1000000000', SHA + ':-1', SHA + ':１'])
+def test_research_controller_rejects_unbound_results(tmp_path, monkeypatch, summary):
+    from automation import budget
+    core.dump(tmp_path / 'context.json', {'base_sha': SHA})
+    monkeypatch.setattr(core, 'git', lambda *args: SHA)
+    monkeypatch.setenv('RESEARCH_SUMMARY', SHA + ':' + summary)
+    with pytest.raises(ValueError, match='research preflight'):
+        budget.accept_research_checks(tmp_path)
+    assert not (tmp_path / 'checks.json').exists()
+
+
+def test_research_context_reads_frozen_git_data_from_pinned_controller(tmp_path, monkeypatch):
+    main = 'b' * 40
+    for key, value in {'AI_RESEARCH_MODE': 'true', 'RESEARCH_BASE': 'research/2026-49-pruning',
+                       'RESEARCH_MAIN_SHA': main, 'RESEARCH_HEAD_SHA': SHA}.items():
+        monkeypatch.setenv(key, value)
+    commands = {('rev-parse', 'HEAD'): main, ('rev-parse', SHA + '^{commit}'): SHA,
+                ('ls-tree', '-r', '--name-only', SHA): 'tests/test_research_candidate.py',
+                ('log', '-10', '--oneline', SHA): 'frozen history'}
+    monkeypatch.setattr(core, 'git', lambda *args: commands[args])
+    monkeypatch.setattr(core, 'client', lambda: SimpleNamespace(
+        list_issues=lambda **kw: [], list_pulls=lambda **kw: [], request=lambda *args: {}))
+    context = core.prepare(tmp_path, 'daily')
+    assert context['base_sha'] == SHA and context['github_observed']
+    assert context['tracked_files'] == ['tests/test_research_candidate.py']
+    assert context['recent_commits'] == 'frozen history'
+    monkeypatch.setenv('RESEARCH_MAIN_SHA', SHA)
+    with pytest.raises(ValueError, match='Unpinned'):
+        core.prepare(tmp_path, 'daily')
+
+
+@pytest.mark.parametrize('failure,code', [('scanner', 25), ('quality', 24)])
+def test_research_stops_before_experimental_tests_on_independent_failure(tmp_path, monkeypatch, failure, code):
+    from automation import budget, qa_gate, security_scan
+    monkeypatch.setattr(security_scan, 'scan', lambda root: {} if failure == 'scanner' else CHECKS['scanners'])
+    monkeypatch.setattr(qa_gate, 'run_gate', lambda root, mode: {'passed': False})
+    monkeypatch.setattr(budget.subprocess, 'Popen', lambda *a, **kw: pytest.fail('unexpected test execution'))
+    with pytest.raises(SystemExit) as stopped:
+        budget.run_checks(tmp_path, research=True)
+    assert stopped.value.code == code
+
+
+def test_research_rejects_failing_junit_even_when_process_exits_zero(tmp_path, monkeypatch):
+    from automation import budget, qa_gate, security_scan
+    monkeypatch.setattr(security_scan, 'scan', lambda root: CHECKS['scanners'])
+    monkeypatch.setattr(qa_gate, 'run_gate', lambda root, mode: CHECKS['quality_gate'])
+    monkeypatch.setattr(budget, 'source_digest', lambda root: SHA)
+
+    def fake_pytest(*args, **kwargs):
+        (tmp_path / 'preflight-tests.xml').write_text(
+            '<testsuite><testcase name="failure"><failure/></testcase></testsuite>')
+        return SimpleNamespace(returncode=0, communicate=lambda timeout: None)
+
+    monkeypatch.setattr(budget.subprocess, 'Popen', fake_pytest)
+    assert not research.healthy(budget.run_checks(tmp_path, research=True))

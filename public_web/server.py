@@ -10,7 +10,7 @@ from game.cards import label, validate_cards
 from game.hand_ranking import BASE, load_rules, rank, category
 from game.inputs import validate_deal, validate_difficulty, validate_state
 from agents.live_dealer import DealerObservation, play_dealer
-from game.objective import checked_result
+from game.objective import checked_result, normalized_score_inputs
 from game.layout import valid, layout_feedback
 from agents.opponent_simulator import arrange
 
@@ -156,7 +156,7 @@ def score_duel(hands, layouts, rules):
     """Three matching rows; ties belong to the dealer."""
     if len(hands) != 2 or len(layouts) != 2:
         raise ValueError('Dealer and one player required')
-    validate_cards([c for hand in hands for c in hand], 26)
+    hands, layouts = normalized_score_inputs(hands, layouts, 2)
     if not all(valid(hand, layout, rules) for hand, layout in zip(hands, layouts)):
         raise ValueError('Illegal layout')
     strengths = [[rank(row, rules) for row in layout] for layout in layouts]

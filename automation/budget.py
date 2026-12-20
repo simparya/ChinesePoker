@@ -82,7 +82,7 @@ def source_digest(root):
     return digest.hexdigest()
 
 
-def run_checks(run_dir, mode='daily'):
+def run_checks(run_dir, mode='daily', *, research=False):
     """No API key or GitHub credential is passed to test/scanner commands."""
     import signal
     from .security_scan import scan
@@ -90,6 +90,14 @@ def run_checks(run_dir, mode='daily'):
     from defusedxml import ElementTree as ET
     from defusedxml.common import DefusedXmlException
     run_dir.mkdir(parents=True, exist_ok=True)
+    # Finish independent checks before executing any experimental Python tests.
+    if research:
+        scanners = scan(core.ROOT)
+        if not core.clean_qa_scanners(scanners):
+            raise SystemExit(25)
+        quality = run_gate(core.ROOT, mode)
+        if not quality['passed']:
+            raise SystemExit(24)
     junit = run_dir.resolve() / 'preflight-tests.xml'
     junit.unlink(missing_ok=True)
     command = [os.sys.executable, '-m', 'pytest', '-q', '--tb=short', '--junitxml=' + str(junit)]
@@ -114,14 +122,41 @@ def run_checks(run_dir, mode='daily'):
         pass
     # Raw pytest messages may contain sensitive values; keep only counts/test IDs.
     junit.unlink(missing_ok=True)
-    scanners = scan(core.ROOT)
+    if not research:
+        scanners = scan(core.ROOT)
+        quality = run_gate(core.ROOT, mode)
     result = {'tests': {'returncode': code, 'count': total, 'failed_ids': sorted(failed),
-                        'passed': code == 0 and total > 0 and skipped == 0, 'skipped': skipped,
+                        'passed': code == 0 and total > 0 and not failed and skipped == 0, 'skipped': skipped,
                         'actionable_failure': code == 1 and bool(failed)},
-              'scanners': scanners, 'quality_gate': run_gate(core.ROOT, mode),
+              'scanners': scanners, 'quality_gate': quality,
               'source_digest': source_digest(core.ROOT)}
     core.dump(run_dir / 'checks.json', result)
     return result
+
+
+def research_checks(run_dir):
+    from .research import healthy
+    head = core.git('rev-parse', 'HEAD')
+    checks = run_checks(run_dir, 'daily', research=True)
+    if not healthy(checks):
+        raise SystemExit(23)
+    # No paths, logs, files or state cross the runner boundary.
+    core.outputs(summary=f"{head}:{checks['tests']['count']}")
+
+
+def accept_research_checks(run_dir):
+    summary = os.environ.get('RESEARCH_SUMMARY', '')
+    match = re.fullmatch(r'([0-9a-f]{40}):([0-9a-f]{40}):([1-9][0-9]{0,8})', summary)
+    if (not match or match[1] != core.read(run_dir / 'context.json')['base_sha']
+            or match[2] != core.git('rev-parse', 'HEAD')):
+        raise ValueError('Missing or mismatched research preflight result')
+    # Called only after a successful preflight job, which requires all three gates.
+    core.dump(run_dir / 'checks.json', {
+        'base_sha': match[1], 'baseline_sha': match[2],
+        'tests': {'passed': True, 'count': int(match[3]), 'revision': match[2]},
+        'quality_gate': {'passed': True},
+        'scanners': {name: {'status': 'completed', 'findings': 0} for name in ('dependencies', 'static')},
+    })
 
 
 def choose_run(checks, state, config, mode, *, key_available, manual=False, allow_paid_ai=False,
@@ -198,9 +233,12 @@ def decide(run_dir, mode):
     config = mode_config(Config.from_env(), mode); state = StateManager(run_dir / 'state.json')
     from . import research
     context = core.read(run_dir / 'context.json', {})
-    if research.enabled():
-        if (run_dir / 'restore-warning.json').exists():
-            context['github_observed'] = False
+    if (run_dir / 'restore-warning.json').exists():
+        decision = {'run_ai': False, 'allow_implementation': False, 'max_calls': 0, 'mode': mode,
+                    'role': 'feature-researcher' if research.enabled() else 'bug-hunter',
+                    'work_kind': 'research' if research.enabled() else 'maintenance',
+                    'reason': 'Restore blocked. Reconcile the ledger before resuming paid work.'}
+    elif research.enabled():
         decision = research.decision(
             context, core.read(run_dir / 'checks.json'), state, config, mode,
             key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
@@ -308,7 +346,7 @@ def report(run_dir, mode):
                  and all(v.get('status') == 'completed' and v.get('findings') == 0 for v in scanners.values()))
     if not (run_dir / 'analysis.json').exists():
         core.dump(run_dir / 'analysis.json', {'agents': {}, 'findings': [], 'features': [], 'errors': [],
-                    'complete': checks_ok and not budget['run_ai']})
+                    'complete': checks_ok and not budget['run_ai'] and not (run_dir / 'restore-warning.json').exists()})
     result = core.report(run_dir, mode)
     result['budget'] = budget
     result['deterministic_checks'] = checks
@@ -326,11 +364,13 @@ def report(run_dir, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['checks', 'decide', 'aggregate', 'report'])
+    parser.add_argument('command', choices=['checks', 'research-checks', 'accept-research-checks', 'decide', 'aggregate', 'report'])
     parser.add_argument('--run-dir', type=Path, default=Path('.ai-run'))
     parser.add_argument('--mode', choices=['daily', 'weekly'], default='daily')
     args = parser.parse_args()
     if args.command == 'checks': run_checks(args.run_dir, args.mode)
+    elif args.command == 'research-checks': research_checks(args.run_dir)
+    elif args.command == 'accept-research-checks': accept_research_checks(args.run_dir)
     elif args.command == 'decide': decide(args.run_dir, args.mode)
     elif args.command == 'aggregate': aggregate(args.run_dir, args.mode)
     elif args.command == 'report':

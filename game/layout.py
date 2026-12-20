@@ -58,12 +58,14 @@ def enumerate_layouts(hand, rules=Rules()):
 
 def valid(hand, rows, rules=Rules()):
     try:
-        validate_cards(hand, 13)
+        hand = validate_cards(hand, 13)
+        rows = tuple(tuple(row) for row in rows)
         if len(rows) != 3 or tuple(map(len, rows)) != (3, 5, 5):
             return False
         flat = validate_cards([c for row in rows for c in row], 13)
         if set(flat) != set(hand):
             return False
+        rows = (flat[:3], flat[3:8], flat[8:])
         f, m, b = (rank(row, rules) for row in rows)
         return min(f, m, b) >= 0 and (b >= m >= f if rules.equal_rows_legal else b > m > f)
     except (ValueError, TypeError):
@@ -78,6 +80,7 @@ def layout_feedback(hand, rows, rules=Rules()):
     except (ValueError, TypeError):
         return ['The dealt hand must contain 13 distinct physical cards.'], []
     try:
+        rows = tuple(tuple(row) for row in rows)
         if len(rows) != 3:
             return ['Use exactly three rows: Front, Middle and Back.'], []
         sizes = tuple(map(len, rows))
@@ -93,6 +96,7 @@ def layout_feedback(hand, rows, rules=Rules()):
         return ['Use 13 distinct physical cards. Each card may appear only once; Copy A and Copy B are different cards.'], []
     if set(flat) != set(hand):
         return ['Use every card from your dealt hand exactly once; do not add cards from outside your hand.'], []
+    rows = (flat[:3], flat[3:8], flat[8:])
     strengths = [rank(row, rules) for row in rows]
     for name, row, strength in zip(names, rows, strengths):
         if strength >= 0:

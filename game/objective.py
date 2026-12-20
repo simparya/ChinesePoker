@@ -18,6 +18,19 @@ def _matches(actual, expected):
     return actual == expected
 
 
+def normalized_score_inputs(hands, layouts, seats):
+    """Snapshot IDs once so validation and scoring see the same physical cards."""
+    hands = tuple(validate_cards(hand, 13) for hand in hands)
+    try:
+        layouts = tuple(tuple(validate_cards(row) for row in rows) for rows in layouts)
+    except TypeError as exc:
+        raise ValueError('Invalid layout') from exc
+    if len(hands) != seats or len(layouts) != seats:
+        raise ValueError('Unexpected number of hands or layouts')
+    validate_cards([card for hand in hands for card in hand], seats * 13)
+    return hands, layouts
+
+
 def verify_score(hands, layouts, rules, score):
     """Return a verified duel or table score, raising ValueError on any mismatch."""
     if not isinstance(rules, Rules):
@@ -26,7 +39,7 @@ def verify_score(hands, layouts, rules, score):
         seats = len(hands)
         if seats not in (2, 4) or len(layouts) != seats:
             raise ValueError('Expected a duel or a four-player table')
-        validate_cards([card for hand in hands for card in hand], seats * 13)
+        hands, layouts = normalized_score_inputs(hands, layouts, seats)
         if not all(valid(hand, rows, rules) for hand, rows in zip(hands, layouts)):
             raise ValueError('Cannot verify a fouled layout')
     except TypeError as exc:
