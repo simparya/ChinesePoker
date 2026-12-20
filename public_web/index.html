@@ -83,6 +83,15 @@ small{font:12px system-ui}
 #check{margin-left:auto}
 .order-conflict,#validation{color:#ffce80}
 .order-conflict+.row{outline:2px solid #ffce80;outline-offset:4px;border-radius:8px}
+#session{padding:16px 20px;scroll-margin-top:12px}
+.session-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.session-heading h2{font-size:24px}
+#clearSession{font-size:13px;padding:6px 10px;min-height:38px}
+#session dl{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin:12px 0 0}
+#session dl div{padding-left:10px;border-left:2px solid var(--line)}
+#session dl div:first-child{grid-column:span 2}
+#session dt{font-size:13px;color:#d5e5db}
+#session dd{margin:2px 0 0;color:var(--gold);font:22px var(--serif);overflow-wrap:anywhere}
 #results:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:12px}
 #results .panel:first-child{grid-column:1/-1}
 #results .row{margin:10px 0 14px}
@@ -110,6 +119,10 @@ caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
   .actions button{font-size:14px;padding:10px}
 }
 @media(max-width:760px){
+  #session{padding:12px}
+  #session dl div{grid-column:span 2}
+  #session dl div:nth-child(-n+2){grid-column:span 3}
+  #session dd{font-size:19px}
   header{height:66px}.brand{font-size:19px;gap:4px}.brand svg{width:25px}
   nav{gap:16px}nav button{font-size:13px;gap:5px}nav svg{display:none}
   .hero{display:flex;min-height:0;flex-direction:column;padding:8px 0 26px;text-align:center}
@@ -248,6 +261,19 @@ caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
     </div>
   </div>
 </section>
+<section class="panel" id="session" aria-labelledby="sessionTitle" hidden>
+  <div class="session-heading">
+    <h2 id="sessionTitle">Your session</h2>
+    <button id="clearSession">Clear stats</button>
+  </div>
+  <dl aria-live="polite" aria-atomic="true">
+    <div><dt>Rounds won</dt><dd id="roundWins"></dd></div>
+    <div><dt>Avg. rows won</dt><dd id="rowAverage"></dd></div>
+    <div><dt>Front wins</dt><dd id="frontWins"></dd></div>
+    <div><dt>Middle wins</dt><dd id="middleWins"></dd></div>
+    <div><dt>Back wins</dt><dd id="backWins"></dd></div>
+  </dl>
+</section>
 <section id="results" hidden></section>
 </main>
 <footer>Practice only · No stakes<span aria-hidden="true">♠ ♥ ♦ ♣</span></footer>
@@ -261,7 +287,7 @@ caption{text-align:left;font-size:14px;color:var(--gold);margin-bottom:8px}
   <p>Row labels update as you swap. Check layout flags conflicts without showing the dealer’s cards. Copies A and B can share a row. Five of a kind is forbidden at this table.</p>
   <h3>3. Reveal both hands</h3>
   <p>Win at least two matching rows to win the round. The dealer wins ties. Review each explanation or download the completed round as JSON.</p>
-  <p>Rounds expire after two hours. Refreshing clears the current hand.</p>
+  <p>Rounds expire after two hours. Session stats include revealed rounds across all dealer levels. Refreshing clears the hand and stats.</p>
 </dialog>
 <dialog id="lab" aria-labelledby="labTitle">
   <form method="dialog"><button aria-label="Close dealer lab">✕</button></form>
@@ -332,7 +358,7 @@ function updateControls(){
   $('undo').disabled=busy||revealed||history.length===0;
   $('reset').disabled=busy||revealed||initialRows.length===0||isInitial();
 }
-function lock(v){busy=v;$('deal').disabled=v;$('submit').disabled=v;$('difficulty').disabled=v;updateControls()}
+function lock(v){busy=v;$('clearSession').disabled=v;$('deal').disabled=v;$('submit').disabled=v;$('difficulty').disabled=v;updateControls()}
 $('undo').onclick=()=>{
   if(busy||revealed||history.length===0)return;
   rows=history.pop();picked=null;clearValidation();render();
@@ -361,6 +387,30 @@ $('check').onclick=async()=>{
   finally{lock(false)}
 };
 $('deal').onclick=async()=>{if(token&&!revealed&&!confirm('Leave this arrangement and deal a new round?'))return;lock(true);$('status').textContent='Dealing and arranging the AI hands…';try{const d=await api('/api/new',{difficulty:$('difficulty').value});clearValidation();const dealer=d.fallback?'Balanced fallback':d.difficulty+' dealer';$('activeDealer').textContent=dealer;rows=d.rows;roundRules=d.rules||null;initialRows=snapshot(rows);history=[];token=d.token;picked=null;revealed=false;$('game').hidden=false;$('dealLabel').textContent='New hand';$('levelLabel').textContent='Next dealer';$('results').hidden=true;$('results').replaceChildren();$('submit').hidden=false;$('instructions').textContent='Tap two cards to swap. Undo a change or reset to your starting hand.';render();$('status').textContent=`${dealer} · Your cards are ready.`}catch(e){$('status').textContent=e.message}finally{lock(false)}};
+function emptySession() {
+  return {rounds: 0, wins: 0, rows: [0, 0, 0]};
+}
+let sessionStats = emptySession();
+function recordRound(comparisons, won) {
+  const stats = sessionStats;
+  stats.rounds++;
+  if (won >= 2) stats.wins++;
+  const rowKeys = ['frontWins', 'middleWins', 'backWins'];
+  rowKeys.forEach((key, i) => {
+    if (!comparisons[i]) stats.rows[i]++;
+    $(key).textContent = stats.rows[i] + ' / ' + stats.rounds;
+  });
+  const total = stats.rows.reduce((sum, wins) => sum + wins, 0);
+  $('roundWins').textContent = stats.wins + ' / ' + stats.rounds;
+  $('rowAverage').textContent = (total / stats.rounds).toFixed(2) + ' / 3';
+  $('session').hidden = false;
+}
+$('clearSession').onclick = () => {
+  if (busy || !confirm('Clear your session stats? Your current hand will stay on the table.')) return;
+  sessionStats = emptySession();
+  $('session').hidden = true;
+  $('deal').focus();
+};
 function resultRows(result) {
   const body = document.createElement('tbody');
   names.forEach((name, index) => {
@@ -413,5 +463,9 @@ function roundDownload(result, rules) {
   link.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2) + '\n');
   return link;
 }
-$('submit').onclick=async()=>{lock(true);clearValidation();$('status').textContent='Checking your arrangement…';try{const d=await api('/api/submit',{token,rows:rows.map(r=>r.map(c=>c.id))});revealed=true;picked=null;clearValidation();render();$('submit').hidden=true;$('instructions').textContent='Round complete. Deal again to try a different hand.';$('status').textContent='Both hands revealed.';const result=$('results');result.replaceChildren();result.hidden=false;const panel=document.createElement('div');panel.className='panel';const won=d.score.comparisons[0].filter(v=>!v).length;panel.innerHTML=`<h2>${won >= 2 ? "You win the round" : "Dealer wins the round"}</h2><p class="result">You won ${won} of 3 rows</p><p>Dealer won ${d.score.dealer_wins} of 3 rows.</p>`;const table=document.createElement('table');table.innerHTML='<thead><tr><th>Row</th><th>Dealer</th><th>You</th><th>Result</th></tr></thead>';table.append(resultRows(d));panel.append(table,roundDownload(d,roundRules));result.append(panel);d.players.forEach(p=>{const box=document.createElement('div');box.className='panel';const h=document.createElement('h2');h.textContent=p.name;box.append(h);p.rows.forEach((r,i)=>{const t=document.createElement('div');t.className='muted';t.textContent=`${names[i]} · ${p.categories[i]}`;box.append(t);const row=document.createElement('div');row.className='row';r.forEach(c=>row.append(card(c)));box.append(row)});result.append(box)});result.scrollIntoView({behavior:'smooth'})}catch(e){if(e.validation)showValidation(e.validation);$('status').textContent=e.message}finally{lock(false)}};
+$('submit').onclick=async()=>{
+  if(busy||revealed||!token)return;
+  lock(true);clearValidation();$('status').textContent='Checking your arrangement…';try{const d=await api('/api/submit',{token,rows:rows.map(r=>r.map(c=>c.id))});revealed=true;picked=null;clearValidation();render();$('submit').hidden=true;$('instructions').textContent='Round complete. Deal again to try a different hand.';$('status').textContent='Both hands revealed.';const result=$('results');result.replaceChildren();result.hidden=false;const panel=document.createElement('div');panel.className='panel';const won=d.score.comparisons[0].filter(v=>!v).length;panel.innerHTML=`<h2>${won >= 2 ? "You win the round" : "Dealer wins the round"}</h2><p class="result">You won ${won} of 3 rows</p><p>Dealer won ${d.score.dealer_wins} of 3 rows.</p>`;const table=document.createElement('table');table.innerHTML='<thead><tr><th>Row</th><th>Dealer</th><th>You</th><th>Result</th></tr></thead>';table.append(resultRows(d));panel.append(table,roundDownload(d,roundRules));result.append(panel);d.players.forEach(p=>{const box=document.createElement('div');box.className='panel';const h=document.createElement('h2');h.textContent=p.name;box.append(h);p.rows.forEach((r,i)=>{const t=document.createElement('div');t.className='muted';t.textContent=`${names[i]} · ${p.categories[i]}`;box.append(t);const row=document.createElement('div');row.className='row';r.forEach(c=>row.append(card(c)));box.append(row)});result.append(box)});
+  recordRound(d.score.comparisons[0], won);
+  $('session').scrollIntoView({behavior:'smooth'})}catch(e){if(e.validation)showValidation(e.validation);$('status').textContent=e.message}finally{lock(false)}};
 </script></body></html>
