@@ -49,9 +49,9 @@ def main():
         meta={'training':metadata,'evaluation_seed':args.seed+100000,'test_deals':args.test_deals,
               'budget':args.budget,'opponent_mc_budget':args.opponent_budget,'rules':rules.metadata(),
               'versions':{name:importlib.metadata.version(name) for name in ('numpy','pandas','scipy','scikit-learn')}}
+        audit(args.output)
         summary=reports(result,meta,counts,args.output)
         (root/'results/experiment.json').write_text(json.dumps(meta,indent=2)+'\n')
-        audit(args.output)
         print(summary[summary.population=='all'][['policy','mean_rows_won','ci95_low','ci95_high','paired_gap_vs_mc']].to_string(index=False),flush=True)
     if args.command in ('all','experiments'):
         optimization_benchmark(rules,args.benchmark_deals,(4,16,64),args.seed+200000,args.output)
