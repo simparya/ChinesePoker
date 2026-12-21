@@ -28,6 +28,11 @@ def validate_cards(cards: Iterable[SupportsIndex], size: int | None = None) -> t
     return ids
 
 
+def hand_identity(cards: Iterable[SupportsIndex]) -> tuple[int, ...]:
+    """A dealer hand is independent of order but retains both physical copies."""
+    return tuple(sorted(validate_cards(cards, size=13)))
+
+
 def label(card: SupportsIndex) -> str:
     card = validate_cards([card])[0]
     return f'{RANKS[(card % 52)//4]}{SUITS[card % 4]}-{chr(65 + card//52)}'

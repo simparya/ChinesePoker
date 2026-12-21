@@ -4,13 +4,16 @@ import time
 import numpy as np
 import pandas as pd
 from game.deck import deal
-from game.cards import label
+from game.cards import hand_identity, label
 from game.layout import enumerate_layouts, valid
 from game.hand_ranking import rank
 from agents.opponent_simulator import arrange, DEFAULT_MIXTURE
 from agents.monte_carlo_optimizer import optimize
 from agents.rule_distiller import choose, features
 from agents.tradeoff_evaluator import recipe_index
+
+POLICIES = ('random','greedy','balanced','mc','simple','balanced_rules','advanced','decision_list','threshold')
+TABLE_FIELDS = ("deal_id", "population", "seed", "hand", "opponent_hands", "opponent_layouts", "rules")
 
 POPULATIONS={
  'random':{'random':1},'greedy':{'greedy':1},'balanced':{'balanced':1},
@@ -23,11 +26,10 @@ def tournament(count,budget,seed,rules,models,output='outputs',populations=None,
         raise ValueError('At least two deals and two scenarios required')
     populations=populations or POPULATIONS
     root=Path(output);(root/'results').mkdir(parents=True,exist_ok=True)
-    rng=np.random.default_rng(seed);records=[];seen=set(training_hands);test_seen=set()
-    names=['random','greedy','balanced','mc','simple','balanced_rules','advanced','decision_list','threshold']
+    rng=np.random.default_rng(seed);records=[];seen={hand_identity(h) for h in training_hands};test_seen=set()
     for i in range(count):
         while True:
-            hands=deal(rng);hand=tuple(sorted(hands[0]))
+            hands=deal(rng);hand=hand_identity(hands[0])
             if hand not in seen and hand not in test_seen:
                 break
         test_seen.add(hand)
@@ -40,7 +42,7 @@ def tournament(count,budget,seed,rules,models,output='outputs',populations=None,
             opponent_layouts=[arrange(h,str(rng.choice(options,p=weights)),rules,rng,opponent_budget) for h in hands[1:]]
             opponent=np.array([[rank(row,rules) for row in a] for a in opponent_layouts])
             decision=optimize(layouts,mixture,rng,budget,opponent_mc_budget=opponent_budget)
-            for name in names:
+            for name in POLICIES:
                 started=time.perf_counter()
                 if name=='mc':
                     rows=decision.layout;elapsed=decision.seconds
@@ -68,5 +70,5 @@ def tournament(count,budget,seed,rules,models,output='outputs',populations=None,
         if (i+1)%5==0:print(f'Tournament {i+1}/{count}',flush=True)
     frame=pd.DataFrame(records);frame.to_csv(root/'results/tournament.csv',index=False)
     (root/'datasets').mkdir(parents=True,exist_ok=True)
-    frame.drop_duplicates(['deal_id','population'])[['deal_id','population','seed','hand','opponent_hands','opponent_layouts','rules']].to_csv(root/'datasets/testing.csv',index=False)
+    frame.drop_duplicates(['deal_id','population'])[list(TABLE_FIELDS)].to_csv(root/'datasets/testing.csv',index=False)
     return frame
