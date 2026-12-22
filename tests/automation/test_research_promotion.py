@@ -1,4 +1,5 @@
 from copy import deepcopy
+from math import inf, nextafter
 
 import pytest
 
@@ -66,6 +67,77 @@ def test_paired_mean_uses_equal_population_weights(evidence, overall, expected):
     report['paired']['mean'] = overall
     report['policies']['challenger']['mean_rows_won'] = 5.0 + overall
     assert assess(*evidence)['status'] == expected
+
+
+@pytest.mark.parametrize('source', ['population', 'policy'])
+@pytest.mark.parametrize('direction', [-1, 1], ids=['below', 'above'])
+@pytest.mark.parametrize('gap,accepted', [
+    pytest.param(1e-12, True, id='at-limit'),
+    pytest.param(nextafter(1e-12, inf), False, id='just-outside'),
+])
+def test_paired_evidence_uses_inclusive_absolute_tolerance(evidence, source, direction, gap, accepted):
+    report, _, _ = evidence
+    # A zero reference keeps the boundary exact in binary floating point.
+    report['paired'].update(mean=0, low=-.1)
+    population = report['by_population']['mixed']
+    population.update(mean=0, low=-.1)
+    champion = report['policies']['champion']
+    challenger = report['policies']['challenger']
+    champion['mean_rows_won'] = challenger['mean_rows_won'] = 0
+    if source == 'population':
+        population['mean'] = direction * gap
+    else:
+        (challenger if direction > 0 else champion)['mean_rows_won'] = gap
+
+    if accepted:
+        mean, _, _ = validate_paired_evidence(report)
+        assert mean == 0
+    else:
+        with pytest.raises(ValueError, match=f'{source} means'):
+            validate_paired_evidence(report)
+
+
+def test_policy_mean_discrepancy_cannot_use_relative_tolerance(evidence):
+    report, _, _ = evidence
+    # This gap exceeds the absolute limit but fits a 1e-9 relative tolerance at .3.
+    report['policies']['challenger']['mean_rows_won'] = 5.3000000001
+
+    with pytest.raises(ValueError, match='policy means'):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('defect', ['empty', 'unexpected', 'substituted'])
+def test_paired_evidence_requires_exact_frozen_population_keys(evidence, defect):
+    report, _, _ = evidence
+    intervals = report['by_population']
+    if defect != 'empty':
+        intervals['unregistered'] = dict(intervals['mixed'])
+    if defect != 'unexpected':
+        del intervals['mixed']
+
+    with pytest.raises(ValueError, match='Missing or unexpected frozen population evidence'):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('paired_low,mixed_low,focused_low,reason', [
+    pytest.param(.12, -.1, .25, None, id='population-at-loss-limit'),
+    pytest.param(.12, -.11, .25, 'Loss guardrail not met for mixed', id='first-population-exceeds-loss-limit'),
+    pytest.param(.12, .25, -.11, 'Loss guardrail not met for focused', id='second-population-exceeds-loss-limit'),
+    pytest.param(0, .12, .25, 'Primary paired improvement is inconclusive or too small', id='overall-inconclusive'),
+])
+def test_promotion_checks_confidence_bounds_independently(evidence, paired_low, mixed_low, focused_low, reason):
+    report, registration, _ = evidence
+    for record in (report, registration):
+        record['populations'].append('focused')
+        record['opponent_policies']['focused'] = ['middle', 'middle', 'middle']
+    report['by_population']['focused'] = dict(report['by_population']['mixed'], low=focused_low)
+    report['paired']['low'] = paired_low
+    report['by_population']['mixed']['low'] = mixed_low
+
+    decision = assess(*evidence)
+
+    assert decision['status'] == ('eligible_for_human_review' if reason is None else 'retain_champion')
+    assert decision['reasons'] == ([] if reason is None else [reason])
 
 
 @pytest.mark.parametrize('field,value', [('n', 39), ('mean', True), ('mean', float('nan'))])

@@ -455,7 +455,7 @@ def test_registered_cli_refuses_a_report_symlink_created_during_setup(tmp_path, 
 
 
 @pytest.mark.parametrize('source', ['population', 'policy'])
-def test_recovery_rejects_conflicting_mean(frozen_trial, synthetic_heldout_report, tmp_path, source):
+def test_recovery_rejects_conflicting_mean(frozen_trial, synthetic_heldout_report, tmp_path, monkeypatch, source):
     import json
 
     report = synthetic_heldout_report
@@ -468,8 +468,34 @@ def test_recovery_rejects_conflicting_mean(frozen_trial, synthetic_heldout_repor
     original = json.dumps(report)
     output.write_text(original, encoding='utf-8')
     output.chmod(0o600)
+    monkeypatch.setattr(research_registration, 'sync_storage', lambda fd: pytest.fail('Conflicting report synced'))
     with pytest.raises(ValueError, match=f'{source} means'):
         research.recover_registered_report(output, frozen_trial)
+    assert output.read_text(encoding='utf-8') == original
+
+
+def test_recovery_accepts_consistent_loss_with_rounding(frozen_trial, synthetic_heldout_report, tmp_path):
+    import json
+    from unittest.mock import patch
+
+    report = synthetic_heldout_report
+    report['paired'] = dict(report['paired'], mean=-.3, low=-.4, high=-.2)
+    report['by_population'] = {
+        name: dict(report['paired'], mean=mean, low=-.6, high=0)
+        for name, mean in zip(frozen_trial['populations'], (-.45, -.3, -.15), strict=True)
+    }
+    report['policies']['challenger'] = dict(
+        report['policies']['champion'], mean_rows_won=4.7, per_row_mean_wins=[1.7, 1.5, 1.5],
+    )
+    output = tmp_path / 'report.json'
+    original = json.dumps(report)
+    output.write_text(original, encoding='utf-8')
+    output.chmod(0o600)
+
+    with patch.object(research_registration, 'sync_storage', wraps=research_registration.sync_storage) as sync:
+        research.recover_registered_report(output, frozen_trial)
+
+    assert sync.call_count == 2  # The report and its parent directory.
     assert output.read_text(encoding='utf-8') == original
 
 
