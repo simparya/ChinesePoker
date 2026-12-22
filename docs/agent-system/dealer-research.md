@@ -88,7 +88,9 @@ The built-in benchmark defaults to three independent deals and four scenarios pe
 ## Advisory promotion
 
 The referee scores every registered population on every deal. The overall paired
-mean must therefore equal the arithmetic mean of the population means. Both
+mean must therefore equal the arithmetic mean of the population means. It must also
+equal the challenger’s mean rows won minus the champion’s. Both version 1
+policy records must include `mean_rows_won`. Both
 report recovery and promotion review allow an absolute difference of at most
 1e-12 rows for floating-point rounding. Keep full precision in the report.
 Confidence bounds come from the paired observations across deals and are

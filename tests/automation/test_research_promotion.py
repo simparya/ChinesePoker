@@ -20,6 +20,8 @@ def evidence():
     report.update(paired=interval, by_population={'mixed': dict(interval)},
                   policies={name: dict(lower_tail_rows_won=3, illegal_arrangements=0, p95_latency_seconds=.2)
                             for name in ('champion', 'challenger')})
+    report['policies']['champion']['mean_rows_won'] = 5.0
+    report['policies']['challenger']['mean_rows_won'] = 5.3
     registration = {key: deepcopy(report[key]) for key in REGISTRATION_FIELDS}
     registration.update(research_week='2026-48', promotion=dict(min_deals=40, min_effect=.1,
                         max_population_loss=.1, max_tail_loss=0, max_latency_ratio=1.2,
@@ -62,6 +64,7 @@ def test_paired_mean_uses_equal_population_weights(evidence, overall, expected):
         'mixed': dict(report['paired'], mean=.2, low=.05, high=.35),
     }
     report['paired']['mean'] = overall
+    report['policies']['challenger']['mean_rows_won'] = 5.0 + overall
     assert assess(*evidence)['status'] == expected
 
 
@@ -69,6 +72,20 @@ def test_paired_mean_uses_equal_population_weights(evidence, overall, expected):
 def test_population_evidence_requires_valid_deal_summary(evidence, field, value):
     evidence[0]['by_population']['mixed'][field] = value
     assert assess(*evidence)['status'] == 'retain_champion'
+
+
+@pytest.mark.parametrize('score', [5.0, None, False, 10, float('nan')])
+def test_policy_scores_must_support_paired_gain(evidence, score):
+    report = evidence[0]
+    report['policies']['champion']['mean_rows_won'] = 6.0
+    challenger = report['policies']['challenger']
+    if score is None:
+        del challenger['mean_rows_won']
+    else:
+        challenger['mean_rows_won'] = score
+    decision = assess(*evidence)
+    assert decision['status'] == 'retain_champion'
+    assert decision['evaluation']['seed'] == report['seed']
 
 
 @pytest.mark.parametrize('prior_field', ['seed', 'manifest_sha256', 'research_week'])

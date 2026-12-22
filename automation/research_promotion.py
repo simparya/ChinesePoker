@@ -46,6 +46,13 @@ def validate_paired_evidence(report):
     expected = fsum(value for value, _ in intervals.values()) / len(intervals)
     require(isclose(mean, expected, rel_tol=0, abs_tol=1e-12),
             'Paired mean disagrees with the average of the registered population means')
+    scores = report['policies']
+    champion = scores['champion']['mean_rows_won']
+    challenger = scores['challenger']['mean_rows_won']
+    require(number(champion, 0, 9) and number(challenger, 0, 9),
+            'Both policies must report valid mean rows won')
+    require(isclose(mean, challenger - champion, rel_tol=0, abs_tol=1e-12),
+            'Paired mean disagrees with the difference between policy means')
     return mean, low, intervals
 
 

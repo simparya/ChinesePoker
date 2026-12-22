@@ -454,16 +454,20 @@ def test_registered_cli_refuses_a_report_symlink_created_during_setup(tmp_path, 
     assert not research_registration.run_marker(280491).exists()
 
 
-def test_recovery_rejects_conflicting_population_mean(frozen_trial, synthetic_heldout_report, tmp_path):
+@pytest.mark.parametrize('source', ['population', 'policy'])
+def test_recovery_rejects_conflicting_mean(frozen_trial, synthetic_heldout_report, tmp_path, source):
     import json
 
     report = synthetic_heldout_report
     name = frozen_trial['populations'][-1]
-    report['by_population'][name] = dict(report['paired'], mean=.05)
+    if source == 'population':
+        report['by_population'][name] = dict(report['paired'], mean=.05)
+    else:
+        report['policies']['challenger'] = dict(report['policies']['champion'], mean_rows_won=4.5)
     output = tmp_path / 'report.json'
     original = json.dumps(report)
     output.write_text(original, encoding='utf-8')
     output.chmod(0o600)
-    with pytest.raises(ValueError, match='population means'):
+    with pytest.raises(ValueError, match=f'{source} means'):
         research.recover_registered_report(output, frozen_trial)
     assert output.read_text(encoding='utf-8') == original
