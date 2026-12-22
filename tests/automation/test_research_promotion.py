@@ -1,8 +1,9 @@
 from copy import deepcopy
+from math import inf, nextafter
 
 import pytest
 
-from automation.research_promotion import REGISTRATION_FIELDS, assess
+from automation.research_promotion import REGISTRATION_FIELDS, assess, validate_paired_evidence
 
 
 @pytest.fixture
@@ -20,6 +21,8 @@ def evidence():
     report.update(paired=interval, by_population={'mixed': dict(interval)},
                   policies={name: dict(lower_tail_rows_won=3, illegal_arrangements=0, p95_latency_seconds=.2)
                             for name in ('champion', 'challenger')})
+    report['policies']['champion']['mean_rows_won'] = 5.0
+    report['policies']['challenger']['mean_rows_won'] = 5.3
     registration = {key: deepcopy(report[key]) for key in REGISTRATION_FIELDS}
     registration.update(research_week='2026-48', promotion=dict(min_deals=40, min_effect=.1,
                         max_population_loss=.1, max_tail_loss=0, max_latency_ratio=1.2,
@@ -32,6 +35,155 @@ def test_passing_evidence_is_advisory_and_cannot_be_consumed_twice(evidence):
     decision = assess(*evidence)
     assert decision['status'] == 'eligible_for_human_review'
     assert assess(*evidence, consumed=[decision['evaluation']])['status'] == 'retain_champion'
+
+
+def test_conflicting_population_mean_consumes_holdout(evidence):
+    report, _, _ = evidence
+    report['by_population']['mixed'].update(mean=-.05, low=-.09, high=-.01)
+    decision = assess(*evidence)
+    assert decision['status'] == 'retain_champion'
+    assert 'population means' in decision['reasons'][0]
+    assert decision['evaluation']['seed'] == report['seed']
+    report['by_population']['mixed'] = dict(report['paired'])
+    replay = assess(*evidence, consumed=[decision['evaluation']])
+    assert replay['status'] == 'retain_champion'
+    assert replay['evaluation'] is None
+
+
+@pytest.mark.parametrize('overall,expected', [
+    (.3, 'eligible_for_human_review'),  # (.2 + .4) / 2 differs by a rounding bit.
+    (.3000000001, 'retain_champion'),
+    (.4, 'retain_champion'),
+])
+def test_paired_mean_uses_equal_population_weights(evidence, overall, expected):
+    report, registration, _ = evidence
+    for record in (report, registration):
+        record['populations'].append('focused')
+        record['opponent_policies']['focused'] = ['middle', 'middle', 'middle']
+    report['by_population'] = {
+        'focused': dict(report['paired'], mean=.4, low=.25, high=.55),
+        'mixed': dict(report['paired'], mean=.2, low=.05, high=.35),
+    }
+    report['paired']['mean'] = overall
+    report['policies']['challenger']['mean_rows_won'] = 5.0 + overall
+    assert assess(*evidence)['status'] == expected
+
+
+@pytest.mark.parametrize('source', ['population', 'policy'])
+@pytest.mark.parametrize('direction', [-1, 1], ids=['below', 'above'])
+@pytest.mark.parametrize('gap,accepted', [
+    pytest.param(1e-12, True, id='at-limit'),
+    pytest.param(nextafter(1e-12, inf), False, id='just-outside'),
+])
+def test_paired_evidence_uses_inclusive_absolute_tolerance(evidence, source, direction, gap, accepted):
+    report, _, _ = evidence
+    # A zero reference keeps the boundary exact in binary floating point.
+    report['paired'].update(mean=0, low=-.1)
+    population = report['by_population']['mixed']
+    population.update(mean=0, low=-.1)
+    champion = report['policies']['champion']
+    challenger = report['policies']['challenger']
+    champion['mean_rows_won'] = challenger['mean_rows_won'] = 0
+    if source == 'population':
+        population['mean'] = direction * gap
+    else:
+        (challenger if direction > 0 else champion)['mean_rows_won'] = gap
+
+    if accepted:
+        mean, _, _ = validate_paired_evidence(report)
+        assert mean == 0
+    else:
+        with pytest.raises(ValueError, match=f'{source} means'):
+            validate_paired_evidence(report)
+
+
+def test_policy_mean_discrepancy_cannot_use_relative_tolerance(evidence):
+    report, _, _ = evidence
+    # This gap exceeds the absolute limit but fits a 1e-9 relative tolerance at .3.
+    report['policies']['challenger']['mean_rows_won'] = 5.3000000001
+
+    with pytest.raises(ValueError, match='policy means'):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('defect', ['empty', 'unexpected', 'substituted'])
+def test_paired_evidence_requires_exact_frozen_population_keys(evidence, defect):
+    report, _, _ = evidence
+    intervals = report['by_population']
+    if defect != 'empty':
+        intervals['unregistered'] = dict(intervals['mixed'])
+    if defect != 'unexpected':
+        del intervals['mixed']
+
+    with pytest.raises(ValueError, match='Missing or unexpected frozen population evidence'):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('paired_low,mixed_low,focused_low,reason', [
+    pytest.param(.12, -.1, .25, None, id='population-at-loss-limit'),
+    pytest.param(.12, -.11, .25, 'Loss guardrail not met for mixed', id='first-population-exceeds-loss-limit'),
+    pytest.param(.12, .25, -.11, 'Loss guardrail not met for focused', id='second-population-exceeds-loss-limit'),
+    pytest.param(0, .12, .25, 'Primary paired improvement is inconclusive or too small', id='overall-inconclusive'),
+])
+def test_promotion_checks_confidence_bounds_independently(evidence, paired_low, mixed_low, focused_low, reason):
+    report, registration, _ = evidence
+    for record in (report, registration):
+        record['populations'].append('focused')
+        record['opponent_policies']['focused'] = ['middle', 'middle', 'middle']
+    report['by_population']['focused'] = dict(report['by_population']['mixed'], low=focused_low)
+    report['paired']['low'] = paired_low
+    report['by_population']['mixed']['low'] = mixed_low
+
+    decision = assess(*evidence)
+
+    assert decision['status'] == ('eligible_for_human_review' if reason is None else 'retain_champion')
+    assert decision['reasons'] == ([] if reason is None else [reason])
+
+
+@pytest.mark.parametrize('field,value', [('n', 39), ('mean', True), ('mean', float('nan'))])
+def test_population_evidence_requires_valid_deal_summary(evidence, field, value):
+    evidence[0]['by_population']['mixed'][field] = value
+    assert assess(*evidence)['status'] == 'retain_champion'
+
+
+@pytest.mark.parametrize('missing', [True, False])
+def test_paired_evidence_requires_policy_mapping(evidence, missing):
+    report = evidence[0]
+    if missing:
+        del report['policies']
+    else:
+        report['policies'] = []
+    with pytest.raises(ValueError):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('policy', ['champion', 'challenger'])
+@pytest.mark.parametrize('defect', ['missing_record', 'null_record', 'missing_mean'])
+def test_paired_evidence_requires_policy_mean(evidence, policy, defect):
+    report = evidence[0]
+    scores = report['policies']
+    if defect == 'missing_record':
+        del scores[policy]
+    elif defect == 'null_record':
+        scores[policy] = None
+    else:
+        del scores[policy]['mean_rows_won']
+    with pytest.raises(ValueError):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('score', [5.0, None, False, 10, float('nan')])
+def test_policy_scores_must_support_paired_gain(evidence, score):
+    report = evidence[0]
+    report['policies']['champion']['mean_rows_won'] = 6.0
+    challenger = report['policies']['challenger']
+    if score is None:
+        del challenger['mean_rows_won']
+    else:
+        challenger['mean_rows_won'] = score
+    decision = assess(*evidence)
+    assert decision['status'] == 'retain_champion'
+    assert decision['evaluation']['seed'] == report['seed']
 
 
 @pytest.mark.parametrize('prior_field', ['seed', 'manifest_sha256', 'research_week'])
@@ -79,13 +231,17 @@ def test_research_week_rejects_unicode_digit_aliases(evidence, week):
     assert decision['reasons'] == ['Research week must use YYYY-WW']
 
 
-def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('rejection', ['inconclusive', 'conflicting'])
+def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_path, monkeypatch, capsys, rejection):
     import json
     import sys
     from automation.research_promotion import main
 
     report, registration, qa = evidence
-    report['paired']['low'] = 0
+    if rejection == 'conflicting':
+        report['by_population']['mixed']['mean'] = .2
+    else:
+        report['paired']['low'] = 0
     arguments = ['research_promotion']
     for name, data in zip(('report', 'registration', 'qa'), (report, registration, qa)):
         path = tmp_path / name

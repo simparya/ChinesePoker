@@ -19,7 +19,8 @@ import numpy as np
 from agents.opponent_simulator import DEFAULT_MIXTURE, arrange, scenarios
 from automation.process_paths import git_executable
 from automation.research_promotion import (
-    REGISTRATION_FIELDS, check_registration, number, paired_interval, validate_promotion_limits, validate_research_week,
+    REGISTRATION_FIELDS, check_registration, number, validate_paired_evidence, validate_promotion_limits,
+    validate_research_week,
 )
 from evaluation.metrics import interval
 from game.deck import deal
@@ -308,15 +309,13 @@ def recover_registered_report(path, registration):
 
     def validate(report):
         check_registration(report, registration)
-        populations, policies = report['by_population'], report['policies']
-        if (not isinstance(populations, dict) or set(populations) != set(registration['populations'])
-                or not isinstance(policies, dict) or set(policies) != {'champion', 'challenger'}
+        policies = report['policies']
+        if (not isinstance(policies, dict) or set(policies) != {'champion', 'challenger'}
                 or not number(report.get('elapsed_seconds'), 0, sys.float_info.max)):
             raise ValueError('Incomplete registered report')
         for policy in policies.values():
             validate_report_policy(policy, report['deals'])
-        for group in (report['paired'], *populations.values()):
-            paired_interval(group, report['deals'])
+        validate_paired_evidence(report)
 
     recover_record(path, validate)
 

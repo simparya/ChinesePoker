@@ -3,7 +3,7 @@
 import argparse
 from datetime import date
 import json
-from math import isfinite
+from math import fsum, isclose, isfinite
 from pathlib import Path
 import re
 
@@ -26,12 +26,38 @@ def require(condition, message):
 
 
 def paired_interval(summary, deals):
+    require(isinstance(summary, dict) and {'n', 'mean', 'low', 'high', 'confidence'} <= summary.keys(),
+            'Paired interval is missing required fields')
     require(type(summary['n']) is int and summary['n'] == deals and summary['confidence'] == 0.95,
             'Paired interval must use 95% confidence and one observation per deal')
     mean, low, high = (summary[key] for key in ('mean', 'low', 'high'))
     require(number(mean, -9, 9) and number(low, -100, 100) and number(high, -100, 100)
             and low <= mean <= high, 'Paired interval or mean is invalid')
     return mean, low
+
+
+def validate_paired_evidence(report):
+    """Reconcile the paired mean without averaging confidence bounds."""
+    deals = report['deals']
+    mean, low = paired_interval(report.get('paired'), deals)
+    populations = report.get('by_population')
+    require(isinstance(populations, dict) and populations and set(populations) == set(report['populations']),
+            'Missing or unexpected frozen population evidence')
+    intervals = {name: paired_interval(populations[name], deals) for name in report['populations']}
+    # The referee scores every population on every deal. Only summation order differs.
+    expected = fsum(value for value, _ in intervals.values()) / len(intervals)
+    require(isclose(mean, expected, rel_tol=0, abs_tol=1e-12),
+            'Paired mean disagrees with the average of the registered population means')
+    scores = report.get('policies')
+    require(isinstance(scores, dict) and isinstance(scores.get('champion'), dict)
+            and isinstance(scores.get('challenger'), dict), 'Expected champion and challenger policy records')
+    champion = scores['champion'].get('mean_rows_won')
+    challenger = scores['challenger'].get('mean_rows_won')
+    require(number(champion, 0, 9) and number(challenger, 0, 9),
+            'Both policies must report valid mean rows won')
+    require(isclose(mean, challenger - champion, rel_tol=0, abs_tol=1e-12),
+            'Paired mean disagrees with the difference between policy means')
+    return mean, low, intervals
 
 
 def validate_research_week(week):
@@ -94,12 +120,9 @@ def check_promotion(report, registration, qa):
     limits = registration['promotion']
     deals = report['deals']
     validate_promotion_limits(deals, limits)
-    mean, low = paired_interval(report['paired'], deals)
+    mean, low, intervals = validate_paired_evidence(report)
     require(low > 0 and mean >= limits['min_effect'], 'Primary paired improvement is inconclusive or too small')
-    populations = report['by_population']
-    require(set(populations) == set(report['populations']), 'Missing or unexpected frozen population evidence')
-    for name in report['populations']:
-        _, population_low = paired_interval(populations[name], deals)
+    for name, (_, population_low) in intervals.items():
         require(population_low >= -limits['max_population_loss'], f'Loss guardrail not met for {name}')
     policies = report['policies']
     for policy in ('champion', 'challenger'):
