@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from automation.research_promotion import REGISTRATION_FIELDS, assess
+from automation.research_promotion import REGISTRATION_FIELDS, assess, validate_paired_evidence
 
 
 @pytest.fixture
@@ -72,6 +72,32 @@ def test_paired_mean_uses_equal_population_weights(evidence, overall, expected):
 def test_population_evidence_requires_valid_deal_summary(evidence, field, value):
     evidence[0]['by_population']['mixed'][field] = value
     assert assess(*evidence)['status'] == 'retain_champion'
+
+
+@pytest.mark.parametrize('missing', [True, False])
+def test_paired_evidence_requires_policy_mapping(evidence, missing):
+    report = evidence[0]
+    if missing:
+        del report['policies']
+    else:
+        report['policies'] = []
+    with pytest.raises(ValueError):
+        validate_paired_evidence(report)
+
+
+@pytest.mark.parametrize('policy', ['champion', 'challenger'])
+@pytest.mark.parametrize('defect', ['missing_record', 'null_record', 'missing_mean'])
+def test_paired_evidence_requires_policy_mean(evidence, policy, defect):
+    report = evidence[0]
+    scores = report['policies']
+    if defect == 'missing_record':
+        del scores[policy]
+    elif defect == 'null_record':
+        scores[policy] = None
+    else:
+        del scores[policy]['mean_rows_won']
+    with pytest.raises(ValueError):
+        validate_paired_evidence(report)
 
 
 @pytest.mark.parametrize('score', [5.0, None, False, 10, float('nan')])
