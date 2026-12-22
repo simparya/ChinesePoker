@@ -471,3 +471,29 @@ def test_recovery_rejects_conflicting_mean(frozen_trial, synthetic_heldout_repor
     with pytest.raises(ValueError, match=f'{source} means'):
         research.recover_registered_report(output, frozen_trial)
     assert output.read_text(encoding='utf-8') == original
+
+
+@pytest.mark.parametrize('section', ['paired', 'by_population'])
+@pytest.mark.parametrize('defect', ['missing_section', 'null_interval', 'n', 'mean', 'low', 'high', 'confidence'])
+def test_recovery_rejects_malformed_intervals_before_sync(
+        frozen_trial, synthetic_heldout_report, tmp_path, monkeypatch, section, defect):
+    import json
+
+    report = synthetic_heldout_report
+    if defect == 'missing_section':
+        del report[section]
+    else:
+        container, key = (report, 'paired') if section == 'paired' else (
+            report['by_population'], frozen_trial['populations'][-1])
+        # The fixture shares one interval across sections. Corrupt only the selected entry.
+        container[key] = None if defect == 'null_interval' else {
+            field: value for field, value in container[key].items() if field != defect}
+
+    output = tmp_path / 'report.json'
+    original = json.dumps(report)
+    output.write_text(original, encoding='utf-8')
+    output.chmod(0o600)
+    monkeypatch.setattr(research_registration, 'sync_storage', lambda fd: pytest.fail('Invalid report synced'))
+    with pytest.raises(ValueError, match='Paired interval|population evidence'):
+        research.recover_registered_report(output, frozen_trial)
+    assert output.read_text(encoding='utf-8') == original

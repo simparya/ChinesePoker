@@ -26,6 +26,8 @@ def require(condition, message):
 
 
 def paired_interval(summary, deals):
+    require(isinstance(summary, dict) and {'n', 'mean', 'low', 'high', 'confidence'} <= summary.keys(),
+            'Paired interval is missing required fields')
     require(type(summary['n']) is int and summary['n'] == deals and summary['confidence'] == 0.95,
             'Paired interval must use 95% confidence and one observation per deal')
     mean, low, high = (summary[key] for key in ('mean', 'low', 'high'))
@@ -37,8 +39,8 @@ def paired_interval(summary, deals):
 def validate_paired_evidence(report):
     """Reconcile the paired mean without averaging confidence bounds."""
     deals = report['deals']
-    mean, low = paired_interval(report['paired'], deals)
-    populations = report['by_population']
+    mean, low = paired_interval(report.get('paired'), deals)
+    populations = report.get('by_population')
     require(isinstance(populations, dict) and populations and set(populations) == set(report['populations']),
             'Missing or unexpected frozen population evidence')
     intervals = {name: paired_interval(populations[name], deals) for name in report['populations']}
