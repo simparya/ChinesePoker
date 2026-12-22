@@ -3,7 +3,7 @@
 import argparse
 from datetime import date
 import json
-from math import isfinite
+from math import fsum, isclose, isfinite
 from pathlib import Path
 import re
 
@@ -32,6 +32,21 @@ def paired_interval(summary, deals):
     require(number(mean, -9, 9) and number(low, -100, 100) and number(high, -100, 100)
             and low <= mean <= high, 'Paired interval or mean is invalid')
     return mean, low
+
+
+def validate_paired_evidence(report):
+    """Reconcile the paired mean without averaging confidence bounds."""
+    deals = report['deals']
+    mean, low = paired_interval(report['paired'], deals)
+    populations = report['by_population']
+    require(isinstance(populations, dict) and populations and set(populations) == set(report['populations']),
+            'Missing or unexpected frozen population evidence')
+    intervals = {name: paired_interval(populations[name], deals) for name in report['populations']}
+    # The referee scores every population on every deal. Only summation order differs.
+    expected = fsum(value for value, _ in intervals.values()) / len(intervals)
+    require(isclose(mean, expected, rel_tol=0, abs_tol=1e-12),
+            'Paired mean disagrees with the average of the registered population means')
+    return mean, low, intervals
 
 
 def validate_research_week(week):
@@ -94,12 +109,9 @@ def check_promotion(report, registration, qa):
     limits = registration['promotion']
     deals = report['deals']
     validate_promotion_limits(deals, limits)
-    mean, low = paired_interval(report['paired'], deals)
+    mean, low, intervals = validate_paired_evidence(report)
     require(low > 0 and mean >= limits['min_effect'], 'Primary paired improvement is inconclusive or too small')
-    populations = report['by_population']
-    require(set(populations) == set(report['populations']), 'Missing or unexpected frozen population evidence')
-    for name in report['populations']:
-        _, population_low = paired_interval(populations[name], deals)
+    for name, (_, population_low) in intervals.items():
         require(population_low >= -limits['max_population_loss'], f'Loss guardrail not met for {name}')
     policies = report['policies']
     for policy in ('champion', 'challenger'):

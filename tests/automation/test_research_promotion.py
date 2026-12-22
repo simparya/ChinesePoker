@@ -34,6 +34,43 @@ def test_passing_evidence_is_advisory_and_cannot_be_consumed_twice(evidence):
     assert assess(*evidence, consumed=[decision['evaluation']])['status'] == 'retain_champion'
 
 
+def test_conflicting_population_mean_consumes_holdout(evidence):
+    report, _, _ = evidence
+    report['by_population']['mixed'].update(mean=-.05, low=-.09, high=-.01)
+    decision = assess(*evidence)
+    assert decision['status'] == 'retain_champion'
+    assert 'population means' in decision['reasons'][0]
+    assert decision['evaluation']['seed'] == report['seed']
+    report['by_population']['mixed'] = dict(report['paired'])
+    replay = assess(*evidence, consumed=[decision['evaluation']])
+    assert replay['status'] == 'retain_champion'
+    assert replay['evaluation'] is None
+
+
+@pytest.mark.parametrize('overall,expected', [
+    (.3, 'eligible_for_human_review'),  # (.2 + .4) / 2 differs by a rounding bit.
+    (.3000000001, 'retain_champion'),
+    (.4, 'retain_champion'),
+])
+def test_paired_mean_uses_equal_population_weights(evidence, overall, expected):
+    report, registration, _ = evidence
+    for record in (report, registration):
+        record['populations'].append('focused')
+        record['opponent_policies']['focused'] = ['middle', 'middle', 'middle']
+    report['by_population'] = {
+        'focused': dict(report['paired'], mean=.4, low=.25, high=.55),
+        'mixed': dict(report['paired'], mean=.2, low=.05, high=.35),
+    }
+    report['paired']['mean'] = overall
+    assert assess(*evidence)['status'] == expected
+
+
+@pytest.mark.parametrize('field,value', [('n', 39), ('mean', True), ('mean', float('nan'))])
+def test_population_evidence_requires_valid_deal_summary(evidence, field, value):
+    evidence[0]['by_population']['mixed'][field] = value
+    assert assess(*evidence)['status'] == 'retain_champion'
+
+
 @pytest.mark.parametrize('prior_field', ['seed', 'manifest_sha256', 'research_week'])
 def test_reuse_fails_even_with_an_otherwise_distinct_registration(evidence, prior_field):
     previous = dict(seed=999, manifest_sha256='d'*64, research_week='2026-46')
@@ -79,13 +116,17 @@ def test_research_week_rejects_unicode_digit_aliases(evidence, week):
     assert decision['reasons'] == ['Research week must use YYYY-WW']
 
 
-def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('rejection', ['inconclusive', 'conflicting'])
+def test_cli_records_a_completed_rejection_and_blocks_a_replay(evidence, tmp_path, monkeypatch, capsys, rejection):
     import json
     import sys
     from automation.research_promotion import main
 
     report, registration, qa = evidence
-    report['paired']['low'] = 0
+    if rejection == 'conflicting':
+        report['by_population']['mixed']['mean'] = .2
+    else:
+        report['paired']['low'] = 0
     arguments = ['research_promotion']
     for name, data in zip(('report', 'registration', 'qa'), (report, registration, qa)):
         path = tmp_path / name

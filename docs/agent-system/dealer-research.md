@@ -87,6 +87,15 @@ The built-in benchmark defaults to three independent deals and four scenarios pe
 
 ## Advisory promotion
 
+The referee scores every registered population on every deal. The overall paired
+mean must therefore equal the arithmetic mean of the population means. Both
+report recovery and promotion review allow an absolute difference of at most
+1e-12 rows for floating-point rounding. Keep full precision in the report.
+Confidence bounds come from the paired observations across deals and are
+checked separately. A conflicting mean blocks recovery and human review.
+Submitting that completed evaluation to the advisory gate still consumes its
+holdout identity.
+
 Before scoring final held-out data, freeze the champion and challenger SHAs, rules, seed, sample size, budget, populations and decision thresholds. Keep the registration in a durable record and keep the final seed unavailable to development. Set an independent minimum of at least 30 deals and consider whether the supported maximum yields adequate precision for the effect of interest. Record one designated final experiment per research week and keep its identities in the durable ledger, including negative or inconclusive results. Design candidate selection, development tuning and repeated comparisons before the final run. More than one formal promotion comparison requires an independently reviewed multiplicity plan.
 
 Use the [pruning challenger handoff](../research/pruning-reliability.md) to

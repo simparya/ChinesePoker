@@ -452,3 +452,18 @@ def test_registered_cli_refuses_a_report_symlink_created_during_setup(tmp_path, 
     assert 'claimed or published' in capsys.readouterr().err
     assert output.is_symlink() and not target.exists()
     assert not research_registration.run_marker(280491).exists()
+
+
+def test_recovery_rejects_conflicting_population_mean(frozen_trial, synthetic_heldout_report, tmp_path):
+    import json
+
+    report = synthetic_heldout_report
+    name = frozen_trial['populations'][-1]
+    report['by_population'][name] = dict(report['paired'], mean=.05)
+    output = tmp_path / 'report.json'
+    original = json.dumps(report)
+    output.write_text(original, encoding='utf-8')
+    output.chmod(0o600)
+    with pytest.raises(ValueError, match='population means'):
+        research.recover_registered_report(output, frozen_trial)
+    assert output.read_text(encoding='utf-8') == original
