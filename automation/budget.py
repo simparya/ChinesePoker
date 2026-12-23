@@ -92,7 +92,10 @@ def run_checks(run_dir, mode='daily', *, research=False):
     run_dir.mkdir(parents=True, exist_ok=True)
     # Finish independent checks before executing any experimental Python tests.
     if research:
-        scanners = scan(core.ROOT)
+        if os.environ.get('AI_RESEARCH_OFFLINE') == '1':
+            scanners = scan(core.ROOT, dependency_report=Path('/prepared/dependencies.json'))
+        else:
+            scanners = scan(core.ROOT)
         if not core.clean_qa_scanners(scanners):
             raise SystemExit(25)
         quality = run_gate(core.ROOT, mode)

@@ -523,3 +523,73 @@ def test_recovery_rejects_malformed_intervals_before_sync(
     with pytest.raises(ValueError, match='Paired interval|population evidence'):
         research.recover_registered_report(output, frozen_trial)
     assert output.read_text(encoding='utf-8') == original
+
+
+def test_unregistered_heldout_stops_before_git(monkeypatch):
+    monkeypatch.setattr(research, 'pinned_revisions', lambda *a, **kw: pytest.fail('opened revisions'))
+    with pytest.raises(ValueError, match='registration'):
+        research.benchmark('a' * 40, 'b' * 40, purpose='heldout', seed=280491, deals=40)
+
+
+def test_version_two_round_trip_binds_results_and_rejects_drift(
+        frozen_trial, synthetic_heldout_report, tmp_path, monkeypatch):
+    import json
+    from automation.research_identity import experiment_identity, digest_json
+    from automation.research_promotion import assess
+
+    frozen = dict(frozen_trial, version=2, purpose='heldout', max_seconds=120)
+    frozen.update(experiment_identity(frozen))
+    calls = []
+    monkeypatch.setattr(research, 'cases', lambda *args: ([], []))
+    monkeypatch.setattr(research, '_evaluate', lambda *args: {})
+    metrics = synthetic_heldout_report
+    monkeypatch.setattr(research, 'summarize', lambda *args: (
+        metrics['policies'], metrics['paired'], metrics['by_population']))
+    for key, value in [('promotion', dict(frozen['promotion'], min_effect=.2)),
+                       ('experiment_id', 'f' * 64), ('rules_sha256', 'a' * 64)]:
+        with pytest.raises(ValueError, match='identity'):
+            research.benchmark_registered(dict(frozen, **{key: value}), before_cases=lambda: calls.append(1))
+    with pytest.raises(ValueError, match='time budget'):
+        research.benchmark_registered(frozen, max_seconds=121, before_cases=lambda: calls.append(1))
+    assert not calls
+    report = research.benchmark_registered(frozen, before_cases=lambda: calls.append(1))
+    assert calls == [1]
+    assert report['experiment_id'] == frozen['experiment_id']
+    assert str(frozen['seed']) not in ' '.join(report['command_template'])
+    path = tmp_path / 'trial.json'
+    path.write_text(json.dumps(report, sort_keys=True))
+    path.chmod(0o600)
+    research.recover_registered_report(path, frozen)
+    decision = assess(report, frozen, {})
+    assert decision['status'] == 'retain_champion'
+    assert decision['evaluation']['report_sha256'] == report['report_sha256']
+    for key, value in [('manifest_sha256', 'a' * 64), ('elapsed_seconds', 99),
+                       ('paired', dict(report['paired'], mean=.01))]:
+        altered = dict(report, **{key: value})
+        path.write_text(json.dumps(altered))
+        with pytest.raises(ValueError, match='checksum'):
+            research.recover_registered_report(path, frozen)
+        assert assess(altered, frozen, {})['reasons'] == ['Research report checksum mismatch']
+    # A valid checksum cannot substitute for the independently frozen design.
+    altered = dict(report, max_seconds=60)
+    altered.update(experiment_identity(altered))
+    del altered['report_sha256']
+    altered['report_sha256'] = digest_json(altered)
+    with pytest.raises(ValueError, match='identity mismatch'):
+        research.check_registration(altered, frozen)
+
+
+def test_smoke_identity_stable_across_runtime_variation(frozen_trial, monkeypatch):
+    from automation.research_identity import verify_artifact
+
+    monkeypatch.setattr(research, 'cases', lambda *args: ([], []))
+    monkeypatch.setattr(research, '_evaluate', lambda *args: {})
+    monkeypatch.setattr(research, 'summarize', lambda *args: ({}, {}, {}))
+    def run(method):
+        return research.benchmark('a' * 40, 'b' * 40, challenger_method=method)
+    first, second, other = run('full'), run('full'), run('pruned')
+    for report in (first, second, other):
+        verify_artifact(report)
+        assert report['purpose'] == 'smoke'
+    assert first['experiment_id'] == second['experiment_id'] != other['experiment_id']
+    assert first['manifest_sha256'] == other['manifest_sha256']

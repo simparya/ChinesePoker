@@ -120,8 +120,17 @@ def test_saturday_uses_merged_heads_and_recovers_an_integration_draft(tmp_path, 
                   hypothetical_mixture={}, opponent_mc_budget=4, paired={}, by_population={},
                   elapsed_seconds=4, policies={name: {'illegal_arrangements': 0}
                                                for name in ('champion', 'challenger')})
-    core.dump(tmp_path / 'benchmark.json', report)
+    from automation.research_identity import digest_json, experiment_identity
+    monkeypatch.setattr(core, 'git', lambda *args: SHA)
+    report.update(version=2, max_seconds=180, populations=['mixed'])
+    report.update(experiment_identity(report))
+    report['report_sha256'] = digest_json(report)
     config = Config(enabled=True, dry_run=False, stage='features')
+    core.dump(tmp_path / 'benchmark.json', dict(report, elapsed_seconds=5))
+    with pytest.raises(ValueError, match='checksum'):
+        research.integrate(core, args, config)
+    assert pulls == []
+    core.dump(tmp_path / 'benchmark.json', report)
     for _ in range(2):
         research.integrate(core, args, config)
     assert len(pulls) == 1

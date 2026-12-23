@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from automation.research_promotion import REGISTRATION_FIELDS, check_registration
+from automation.research_identity import digest_json
+from automation.research_promotion import check_registration
 from evaluation import research, research_registration as registration
 
 
@@ -53,8 +54,9 @@ def test_registration_freezes_applicable_design_without_sampling(archives, monke
     assert result['promotion']['min_deals'] == result['deals'] == 40
     assert result['methods'] == {'champion': 'full', 'challenger': 'experimental'}
     assert 'manifest_sha256' not in result
-    report = {name: result[name] for name in REGISTRATION_FIELDS}
+    report = dict(result)
     report.update(purpose='heldout', manifest_sha256='d' * 64)
+    report['report_sha256'] = digest_json(report)
     assert check_registration(report, result)['seed'] == SEED
     report['budget'] += 1
     with pytest.raises(ValueError, match='does not match registered'):
@@ -244,3 +246,14 @@ def test_existing_registration_must_match_before_retry_succeeds(tmp_path, previo
     with pytest.raises(ValueError, match='Existing registration does not match'):
         registration.write_registration(output, {'version': 1, 'seed': SEED})
     assert output.read_text() == previous
+
+
+def test_registration_binds_rules_thresholds_and_time_budget(archives):
+    settings = dict(research_week=WEEK, seed=SEED)
+    frozen = registration.register(CHAMPION, CHALLENGER, **settings)
+    assert frozen['version'] == 2
+    assert len(frozen['rules_sha256']) == len(frozen['experiment_id']) == 64
+    assert frozen == registration.register(CHAMPION, CHALLENGER, **settings)
+    for change in ({'max_seconds': 120}, {'promotion': {'min_effect': .2}}, {'budget': 15}):
+        updated = registration.register(CHAMPION, CHALLENGER, **settings, **change)
+        assert updated['experiment_id'] != frozen['experiment_id']

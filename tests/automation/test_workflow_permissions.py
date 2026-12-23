@@ -132,11 +132,11 @@ def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_pa
     assert verify['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
                              'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}',
                              'EVALUATE': '${{ needs.gate.outputs.research_evaluate }}'}
-    assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 2
+    assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 4
     assert 'cache: pip' not in (ROOT / '.github/workflows/ai-budget.yml').read_text()
     script = (ROOT / 'automation/research_preflight.sh').read_text()
     draft = script.split('if [[ "$1" == research && "$EVALUATE" != true ]]; then', 1)[1].split('  fi', 1)[0]
-    assert 'requirements-dev.txt' in draft and 'mypy --config-file' in draft
+    assert 'requirements-dev.txt' in script.split('cd /tmp')[0] and 'mypy --config-file' in draft
     assert script.index('git checkout --detach') < script.index(draft) < script.index('budget research-checks')
     assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
 

@@ -113,7 +113,27 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         ref: ${{ needs.gate.outputs.main_sha }}
-        fetch-depth: 0
+        path: controller
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Prepare and audit the trusted environment before fetching the experiment
+      id: prepare
+      shell: bash
+      env:
+        EVALUATE: ${{ needs.gate.outputs.research_evaluate }}
+      run: |
+        mkdir "$RUNNER_TEMP/prepared"
+        docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+          --security-opt=no-new-privileges --env EVALUATE \
+          --mount "type=bind,src=$GITHUB_WORKSPACE/controller,dst=/controller,readonly" \
+          --mount "type=bind,src=$RUNNER_TEMP/prepared,dst=/prepared" \
+          python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 \
+          bash /controller/automation/research_preflight.sh prepare
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        ref: ${{ needs.gate.outputs.base_sha }}
+        path: experiment
+        fetch-depth: 1
         persist-credentials: false
     - name: Set up Node.js for browser interaction checks
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -144,23 +164,25 @@ jobs:
           exit 1
         }
         run_preflight() {
-          docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+          docker run --rm --network=none --pull=never --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges --env "HEAD_SHA=$1" --env EVALUATE \
-            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/controller,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/controller,dst=/controller,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/$2,dst=/snapshot,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/prepared,dst=/prepared,readonly" \
             --mount "type=bind,src=$(command -v node),dst=/usr/local/bin/node,readonly" \
             python:3.12-bookworm@sha256:d1f53c761efb83cc3c238a8ee02e85384c7482f2b282fcbc817e5a38e3d55cd7 \
             bash /controller/automation/research_preflight.sh "$phase" 2>/dev/null
         }
         phase=baseline
         [[ "$MAIN_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || fail_preflight 20
-        run_preflight "$MAIN_SHA" | head -c 128 > "$RUNNER_TEMP/summary" || fail_preflight "$?"
+        run_preflight "$MAIN_SHA" controller | head -c 128 > "$RUNNER_TEMP/summary" || fail_preflight "$?"
         IFS= read -r summary < "$RUNNER_TEMP/summary" || fail_preflight 26
         [[ "$summary" =~ ^summary=${MAIN_SHA}:([1-9][0-9]{0,8})$ ]] || fail_preflight 26
         count=${BASH_REMATCH[1]}
         printf '%s\n' "$summary" | cmp -s - "$RUNNER_TEMP/summary" || fail_preflight 26
         # The experimental checkout can veto admission but cannot supply evidence.
         phase=research
-        run_preflight "$HEAD_SHA" >/dev/null || fail_preflight "$?"
+        run_preflight "$HEAD_SHA" experiment >/dev/null || fail_preflight "$?"
         echo "summary=$HEAD_SHA:$MAIN_SHA:$count" >> "$GITHUB_OUTPUT"
   checks:
     needs: [gate, research-preflight]
@@ -496,7 +518,7 @@ jobs:
         echo "PYTHONPATH=$tools" >> "$GITHUB_ENV"
         echo "AI_RESEARCH_WORKSPACE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
         cd "$tools"
-        python -I -m pip install -r "$GITHUB_WORKSPACE/requirements.txt" -r automation/security-requirements.txt
+        python -I -m pip install -r requirements.txt -r automation/security-requirements.txt
     - name: Install pinned tools for draft checks
       if: needs.gate.outputs.research_base != '' && needs.gate.outputs.research_evaluate != 'true'
       run: |
@@ -608,6 +630,7 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
+        ref: ${{ needs.gate.outputs.research_base && needs.gate.outputs.main_sha || github.sha }}
         persist-credentials: false
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
@@ -623,6 +646,7 @@ jobs:
         path: .ai-run
       continue-on-error: true
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      id: qa_evidence
       if: needs.qa.result == 'success' || needs.qa.result == 'failure'
       continue-on-error: true
       with:
@@ -633,7 +657,7 @@ jobs:
       continue-on-error: true
       with:
         pattern: ai-*-results
-        path: .ai-run
+        path: ${{ needs.gate.outputs.research_base && '.publications' || '.ai-run' }}
         merge-multiple: true
     - name: Restore the controller reservation after downstream research artifacts
       id: reservation
@@ -641,10 +665,30 @@ jobs:
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
         name: ai-budget-reservation
-        path: .ai-run
-    - name: Write reports without an AI call
-      if: always()
+        path: .controller
+    - name: Reconcile only the original research reservation
+      id: reconcile
+      if: always() && needs.gate.outputs.research_base != '' && needs.checks.outputs.reservation_saved == 'true'
       env:
+        RESTORED: ${{ steps.reservation.outcome }}
+        QA_JOB: ${{ needs.qa.result }}
+        QA_DOWNLOAD: ${{ steps.qa_evidence.outcome }}
+        PR_JOB: ${{ needs.publish-prs.result }}
+      run: |
+        if [[ "$RESTORED" != success ]] ||
+           [[ "$QA_JOB" =~ ^(success|failure)$ && "$QA_DOWNLOAD" != success ]] ||
+           [[ "$QA_JOB" == success && ! -f .ai-run/qa-tests.json ]] ||
+           [[ "$PR_JOB" == success && ! -f .publications/pr-results.json ]] ||
+           [[ "$PR_JOB" =~ ^(success|failure|cancelled)$ && ! -f .publications/pr-state.json ]] ||
+           ! python -m automation.research_recovery --reservation .controller/state.json --run-dir .ai-run --results .publications; then
+          echo '### Ledger recovery required' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Recover ai-budget-reservation and matching QA and publication artifacts from this run. Use automation.research_recovery offline before resuming. Do not rerun paid jobs.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
+    - name: Write reports without an AI call
+      if: always() && steps.reconcile.outcome != 'failure'
+      env:
+        RESEARCH_RECONCILED: ${{ steps.reconcile.outcome == 'success' }}
         WORKFLOW_JOB_RESULTS: ${{ toJSON(needs) }}
         AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
       run: |
@@ -661,7 +705,7 @@ jobs:
           .ai-run/report.json
         retention-days: 90
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-      if: always() && needs.checks.outputs.reservation_saved == 'true' && (needs.gate.outputs.research_base == '' || steps.reservation.outcome == 'success')
+      if: always() && needs.checks.outputs.reservation_saved == 'true' && (needs.gate.outputs.research_base == '' || (steps.reservation.outcome == 'success' && steps.reconcile.outcome == 'success'))
       with:
         include-hidden-files: true
         name: ai-state
@@ -708,7 +752,7 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
-        ref: ${{ github.sha }}
+        ref: ${{ needs.gate.outputs.main_sha }}
         fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5

@@ -16,7 +16,17 @@ The first objective is **measure and reduce shortlist overhead and regret**. It 
 
 Both entrypoints use Indianapolis local time, including daylight saving time, and the existing shared concurrency group. The existing weekly window is Sunday at 10 a.m. and the daily window is 8 a.m. GitHub Actions can delay schedules. Sunday planning opens a durable parent record with the selected objective, pinned champion commit, integration branch and ordered deliverables. A daily draft uses the current integration tip after the preceding changes are human-merged. GitHub Issues and pull requests record what already exists. Review and retry blockers stop dependent tasks. Missed tasks can resume when the scheduler, budget and review state allow.
 
-Budget AI runs the frozen research tests and security checks on a separate runner with read-only repository access. The controller restores the budget ledger on the pinned default branch and reads the research commit as Git metadata. A clean container tests the pinned default branch and supplies the authoritative test count. A second container checks the integration tip, running security scans and quality checks before experimental Python tests. Its failure blocks admission. Its output cannot override the baseline result. The controller verifies both commit IDs. On failure, check the Actions job summary for the phase and failure category. Raw experimental output stays private. Reports reload the controller’s reservation after downloading downstream artifacts.
+Keep `AI_RESEARCH_MODE=false` until a maintainer verifies the hosted isolation
+and recovery prerequisites in [#47](https://github.com/simparya/ChinesePoker/issues/47).
+A due dry run takes the same research preflight path. Only the shallow,
+pinned default checkout is available during dependency setup and audit.
+The runner then fetches the frozen experiment separately. Baseline and tip
+execute in separate containers with networking disabled, the prepared
+environment mounted read-only and no dependency installs. A changed runtime
+requirements file blocks preflight. The baseline supplies the test count.
+The tip can veto admission. Both revisions must match the controller's pins.
+This boundary covers preflight only. Continue to restrict subsequent jobs
+to reviewed code and keep private holdouts off hosted automation.
 
 Draft runs install the pinned development tools and check the frozen code with mypy before reserving calls. Draft QA repeats mypy on the reconstructed patch. If the frozen baseline is incompatible, use a compatible champion in the next plan and leave the current branch unchanged. A ready Saturday evaluation runs the tests and security checks without installing the draft development tools or running mypy.
 
@@ -85,11 +95,46 @@ The static frozen pool contains a reference mix of random, greedy and balanced o
 
 The built-in benchmark defaults to three independent deals and four scenarios per decision, with a 180-second time cap. It enforces maximums of 64 deals, 24 scenarios per decision and 900 seconds. Set `AI_RESEARCH_SMOKE_DEALS`, `AI_RESEARCH_SMOKE_BUDGET` and `AI_RESEARCH_SMOKE_SECONDS` to configure the hosted trial within those bounds. The integration PR records the report design and metrics for durable review. Smoke runs are engineering validation. Measure playing strength with an independently preregistered held-out design and a fresh seed. Commits align exact inputs for reproducibility, but timings and peak memory can vary with the runner.
 
+## Tracking and replay
+
+New paired benchmarks and registrations use version 2. Keep a fresh output
+path for each run, including losses and inconclusive results. Preserve the
+original file alongside the original registration and QA record in private
+storage. Never publish held-out seeds, reports or registration files.
+
+| Field | What to compare |
+| --- | --- |
+| `experiment_id` | SHA-256 of the design including purpose, revisions, environment, methods, budgets, seed, rules and opponent design. Held-out runs also bind the research week and promotion thresholds. |
+| `rules_sha256` | Digest of the effective champion rule settings. Whitespace in YAML has no effect. |
+| `manifest_sha256` | Realized tables and hypothetical observations with the scenario design. Matched policy comparisons can share this digest. |
+| `report_sha256` | All report fields except this checksum, including timings and results. Expect this to differ across reruns. |
+
+The [identity helpers](../../automation/research_identity.py) use sorted,
+compact JSON. Checksums detect accidental edits. They cannot prove authorship
+or when the registration was made. Retain independent copies. To verify a
+saved smoke file without launching a trial, run the following from the referee
+checkout, substituting the report path.
+
+```sh
+python -c "import json, sys; from automation.research_identity import verify_artifact; verify_artifact(json.load(open(sys.argv[1])))" /tmp/paired-smoke.json
+```
+
+For a smoke replay, check out the exact clean referee revision and match the
+reported Python and dependency versions. Use the recorded `command_template`
+with a new destination. Compare experiment and scenario IDs, paired means
+and per-population results. Timing and memory can vary. The template for
+private trials omits the seed and paths. Never replay a consumed holdout.
+Register `--max-seconds` up front (default 180, maximum 900). An override
+must agree with that value. The CLI requires `--registration` for held-out
+scoring. Existing version 1 records retain their original validation rules
+and lack the new checksums. Keep their original referee revision for replay
+of administrative checks.
+
 ## Advisory promotion
 
 The referee scores every registered population on every deal. The overall paired
 mean must therefore equal the arithmetic mean of the population means. It must also
-equal the challenger’s mean rows won minus the champion’s. Both version 1
+equal the challenger’s mean rows won minus the champion’s. Both
 policy records must include `mean_rows_won`. Both
 report recovery and promotion review allow an absolute difference of at most
 1e-12 rows for floating-point rounding. Keep full precision in the report.
@@ -135,3 +180,28 @@ Review the research and governance changes before enabling scheduling. Use the e
 Planning, evaluation and reporting use deterministic Python. An eligible research task reserves two calls for coding and independent review. Positive dollar estimates are required before eligibility, and each variable defaults to zero. The recorded cents are reservation estimates. Actual spend depends on the model, token usage and provider billing, and the current action does not expose a guaranteed dollar cap. Apply provider-side controls before paid activation. GitHub Actions minutes can carry separate charges. Dry run controls publication. To ensure zero paid calls, keep the research limits or the master cap at zero.
 
 If PR publication fails after creating a branch, rerun only the failed publication jobs on the original workflow run to reuse its approved artifact. The publisher checks that the branch contains the exact approved files on the same parent commit. New daily runs pause when they see the unpublished branch. If the artifact has expired or the ref has changed, a maintainer must review and recover the original patch and branch before resuming. Resolve the blocker while keeping the frozen champion and holdout intact. Keep incomplete objectives visible instead of relaunching duplicate Issues or advancing dependent tasks. The current catalog contains three evidence-backed objectives. Planning reports that the backlog is exhausted when they are all consumed. Add proposals grounded in reviewed weekly reports as new evidence accumulates.
+
+
+## Recover a research reservation
+
+If the report job displays **Ledger recovery required**, pause automation.
+Do not rerun paid jobs. Retrieve the original `ai-budget-reservation` from
+that workflow run into `.controller/`. Extract the matching `ai-approved`
+into a separate `.ai-run/` and any `ai-pr-results` and `ai-issue-results`
+into `.publications/`. Work from a fresh private directory using the trusted
+controller checkout. Check run IDs, repository, revision and artifact sources.
+Preserve originals. Use the same input copies on every recovery attempt.
+
+```sh
+python -m automation.research_recovery --reservation .controller/state.json --run-dir .ai-run --results .publications
+```
+
+The command writes a local `.ai-run/state.json` from the original reservation.
+It makes no model calls and creates no drafts. Compare charges, attempt count,
+start time, task ID and published PR numbers with the trusted records before
+restoring any state. A definite type error and an unavailable mypy installation
+have separate refusal reasons. Keep both `qa-tests.json` and `qa-rejection.json`.
+An interrupted check can leave a running attempt. Missing artifacts, older
+reservations without an attempt marker, mismatched outcomes and partial
+publication require manual reconciliation. Keep automation paused until a
+maintainer resolves them using the [operations guide](operations.md).

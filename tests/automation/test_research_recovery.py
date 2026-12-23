@@ -1,0 +1,127 @@
+"""Run controller recovery locally, without publisher credentials or agent calls."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+from automation import orchestrator as core, qa_gate
+from automation.research_recovery import reconcile
+from automation.state_manager import StateManager, now
+
+ROOT = Path(__file__).resolve().parents[2]
+TASK = {'task_id': 'one', 'research': {'week': '2026-W50'}, 'branch': 'research/2026-50/day-1'}
+
+
+@pytest.fixture
+def reservation(tmp_path):
+    source = tmp_path / '.controller/state.json'
+    ledger = StateManager(source)
+    ledger.begin('one')
+    ledger.state['tasks']['one']['specification'] = TASK
+    ledger.state.update(research_attempt='one', research_reservations={'day': {'calls': 2, 'cents': 20}})
+    ledger.state['publications']['old'] = {'status': 'published'}
+    ledger.save()
+    folder = tmp_path / '.ai-run'
+    core.dump(folder / 'state.json', ledger.state)
+    core.dump(folder / 'task.json', TASK)
+    return source, folder, tmp_path / '.publications'
+
+
+@pytest.mark.parametrize('status,code,reason', [('failed', 1, 'type-error'), ('unavailable', None, 'unavailable'),
+                                                ('interrupted', 124, None)])
+def test_qa_check_exits_without_finalize(reservation, monkeypatch, status, code, reason):
+    source, folder, results = reservation
+    monkeypatch.setattr(qa_gate, 'run_mypy', lambda root: {'status': status, 'returncode': code})
+    monkeypatch.setattr(sys, 'argv', ['controller', 'qa-check', '--run-dir', str(folder)])
+    core.dump(folder / 'pr-manifest.json', {'stale': True})
+    core.dump(folder / 'qa-rejection.json', {'stale': True})
+    with pytest.raises(SystemExit) as refusal:
+        core.main()
+    assert refusal.value.code == 1
+    assert not (folder / 'pr-manifest.json').exists()
+    assert core.read(folder / 'qa-tests.json')['passed'] is False
+    core.dump(folder / 'state.json', {'untrusted': True})
+    reconcile(source, folder, results)
+    first = (folder / 'state.json').read_bytes()
+    reconcile(source, folder, results)
+    assert first == (folder / 'state.json').read_bytes()
+    record = core.read(folder / 'state.json')['tasks']['one']
+    assert record['attempts'] == 1
+    if reason:
+        assert record['status'] == 'failed' and record['error'] == core.REFUSALS[reason]
+    else:
+        assert record['status'] == 'running' and not (folder / 'qa-rejection.json').exists()
+
+
+@pytest.mark.parametrize('field,value', [('task_id', 'other'), ('attempts', 2), ('started_at', 'stale'),
+                                         ('finished_at', '2020-01-01T00:00:00+00:00')])
+def test_stale_qa_rejected(reservation, field, value):
+    source, folder, results = reservation
+    record = core.read(source)['tasks']['one']
+    evidence = dict(record, task_id='one', finished_at=now())
+    evidence[field] = value
+    core.dump(folder / 'qa-rejection.json', evidence)
+    with pytest.raises(ValueError):
+        reconcile(source, folder, results)
+    assert core.read(source) == core.read(folder / 'state.json')
+
+
+def test_report_workflow_recovery_and_replay(tmp_path, reservation):
+    source, folder, results = reservation
+    jobs = yaml.safe_load((ROOT / '.github/workflows/ai-budget.yml').read_text())['jobs']
+    steps = jobs['report']['steps']
+    recovery = next(step for step in steps if step.get('id') == 'reconcile')
+    assert 'steps.reservation.outcome' in recovery['env']['RESTORED']
+    assert "steps.reconcile.outcome == 'success'" in steps[-1]['if']
+    assert not any('codex-action' in str(step) for step in steps)
+    assert any(step.get('if', '').startswith('always()') and step.get('with', {}).get('name') == 'ai-approved'
+               for step in jobs['qa']['steps'])
+    ledger = core.read(source)
+    snapshot = core.read(source)
+    result = {'status': 'published', 'number': 35, 'commit': 'a' * 40}
+    snapshot['tasks']['one'].update(status='completed', result=result, completed_at=now())
+    key = TASK['branch'] + ':' + 'b' * 64
+    snapshot['publications'] = {key: result, 'old': {'status': 'branch-created'}}
+    snapshot['research_reservations'].clear()
+    core.dump(results / 'pr-state.json', snapshot)
+    core.dump(results / 'pr-results.json', result)
+    core.dump(folder / 'pr-manifest.json', {'branch': TASK['branch'], 'patch_sha256': 'b' * 64})
+    core.dump(folder / 'state.json', snapshot)
+    summary = tmp_path / 'summary'
+    def run(outcome, qa="success"):
+        env = dict(os.environ, RESTORED=outcome, QA_JOB="success", QA_DOWNLOAD=qa, PR_JOB="success", GITHUB_STEP_SUMMARY=str(summary), PYTHONPATH=str(ROOT))
+        return subprocess.run(['bash', '-ec', recovery['run']], cwd=tmp_path, env=env, timeout=10).returncode
+    assert run('failure') != 0
+    assert 'Ledger recovery required' in summary.read_text()
+    assert run('success', 'failure') != 0
+    assert run('success') != 0
+    core.dump(folder / 'qa-tests.json', {'passed': True, 'patch_sha256': 'b' * 64})
+    (results / 'pr-results.json').unlink()
+    assert run('success') != 0
+    core.dump(results / 'pr-results.json', result)
+    for _ in range(2):
+        assert run('success') == 0
+        recovered = core.read(folder / 'state.json')
+        assert recovered['research_reservations'] == ledger['research_reservations']
+        assert recovered['publications'] == {**ledger['publications'], key: result}
+        assert recovered['tasks']['one'] == snapshot['tasks']['one']
+    core.dump(folder / 'qa-rejection.json', {'task_id': 'one'})
+    assert run('success') != 0
+    (folder / 'qa-rejection.json').unlink()
+    core.dump(folder / 'qa-tests.json', {'passed': True, 'patch_sha256': 'c' * 64})
+    assert run('success') != 0
+    core.dump(folder / 'qa-tests.json', {'passed': True, 'patch_sha256': 'b' * 64})
+    snapshot['tasks']['one']['attempts'] += 1
+    core.dump(results / 'pr-state.json', snapshot)
+    assert run('success') != 0
+    assert core.read(source) == ledger
+
+
+@pytest.mark.parametrize('message,expected', [('No module named mypy', 'unavailable'), ('type error', 'failed')])
+def test_missing_module_is_not_a_type_error(tmp_path, message, expected):
+    result = qa_gate._run('mypy', [sys.executable, '-c', f'print({message!r}); raise SystemExit(1)'],
+                          tmp_path, require_test_summary=False)
+    assert result['status'] == expected

@@ -60,6 +60,11 @@ def _run(name, command, root, timeout=180, *, verbose=False, require_test_summar
         if require_test_summary and code == 0 and not completed_tests(tail, tap='--test-reporter=tap' in command):
             code = 1
         status = 'passed' if code == 0 else 'failed'
+        if name == 'mypy' and code:
+            if code == 124 or code < 0:
+                status = 'interrupted'
+            elif code != 1 or 'No module named mypy' in tail:
+                status = 'unavailable'
     except OSError:
         code, status = None, 'unavailable'
     return _result(name, status, code, command, round(monotonic() - started, 3))

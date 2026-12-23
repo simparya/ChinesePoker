@@ -9,10 +9,8 @@ import re
 
 from game.hand_ranking import Rules
 from .state_manager import StateManager
+from .research_identity import REGISTRATION_FIELDS, verify_artifact, verify_design
 
-REGISTRATION_FIELDS = ('version', 'champion_sha', 'challenger_sha', 'referee_sha',
-                       'rules', 'seed', 'deals', 'budget', 'populations', 'opponent_mc_budget',
-                       'opponent_policies', 'hypothetical_mixture', 'methods', 'environment')
 REVIEW_FIELDS = ('independent_review', 'checks_passed', 'no_hidden_information')
 
 
@@ -68,10 +66,15 @@ def validate_research_week(week):
 
 def check_registration(report, registration):
     require(type(report['version']) is int and type(registration['version']) is int
-            and report['version'] == registration['version'] == 1 and report['purpose'] == 'heldout',
+            and report['version'] == registration['version'] in (1, 2) and report['purpose'] == 'heldout',
             'Only a registered held-out evaluation can qualify')
     require(all(report[key] == registration[key] for key in REGISTRATION_FIELDS),
             'Report does not match registered revisions or experiment design')
+    if report['version'] == 2:
+        require(registration['purpose'] == 'heldout', 'Expected a held-out registration')
+        verify_design(registration)
+        verify_artifact(report)
+        require(report['experiment_id'] == registration['experiment_id'], 'Experiment identity mismatch')
     rules = report['rules']
     require(isinstance(rules, dict) and Rules(**rules).metadata() == rules,
             'Record all rule settings explicitly')
@@ -100,8 +103,10 @@ def check_registration(report, registration):
             'Opponent design is incomplete')
     require(isinstance(report['environment'], dict) and
             {'python', 'platform', 'dependencies'} <= set(report['environment']), 'Environment is incomplete')
-    return {**{key: report[key] for key in ('seed', 'manifest_sha256', 'champion_sha', 'challenger_sha')},
-            'research_week': week}
+    fields = ('seed', 'manifest_sha256', 'champion_sha', 'challenger_sha')
+    if report['version'] == 2:
+        fields += ('experiment_id', 'report_sha256', 'referee_sha')
+    return {**{key: report[key] for key in fields}, 'research_week': week}
 
 
 def validate_promotion_limits(deals, limits):
