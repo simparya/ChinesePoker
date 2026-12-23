@@ -26,7 +26,10 @@ python -m venv .venv
 source .venv/bin/activate
 ```
 
-In Windows PowerShell, replace the last line with `.\.venv\Scripts\Activate.ps1`.
+In Windows PowerShell, skip the `source` line. After creating `.venv`, use
+`.\.venv\Scripts\python.exe` in place of `python` in every command below.
+For example, run `.\.venv\Scripts\python.exe -m pip install -r requirements-play.txt`.
+This works without running an activation script.
 
 ## Four-player practice with Streamlit
 
@@ -61,7 +64,7 @@ python -m flask --app public_web.server run
 In PowerShell, replace the `export` line with the following command.
 
 ```powershell
-$env:POKER_ROUND_KEY = python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+$env:POKER_ROUND_KEY = .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 Open [localhost:5000](http://127.0.0.1:5000). Select **Deal hand**, tap two cards
