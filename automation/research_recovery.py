@@ -69,7 +69,7 @@ def apply_outcome(state, folder, results):
         record.update(status='completed', result=result,
                       completed_at=terminal_time(record, published['completed_at']))
         return
-    if (results / 'pr-results.json').exists() or published.get('status') == 'failed':
+    if (results / 'pr-results.json').exists() or (results / 'pr-state.json').exists():
         raise ValueError('Incomplete publication checkpoint')
     rejection = read(folder / 'qa-rejection.json')
     if rejection is None and qa.get('mypy', {}).get('status') in ('failed', 'unavailable'):

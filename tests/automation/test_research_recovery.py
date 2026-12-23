@@ -125,3 +125,21 @@ def test_missing_module_is_not_a_type_error(tmp_path, message, expected):
     result = qa_gate._run('mypy', [sys.executable, '-c', f'print({message!r}); raise SystemExit(1)'],
                           tmp_path, require_test_summary=False)
     assert result['status'] == expected
+
+
+@pytest.mark.parametrize('stage', ['commit-created', 'branch-created', 'published'])
+def test_partial_publisher_state_cannot_replace_reservation(reservation, stage):
+    source, folder, results = reservation
+    original = source.read_bytes()
+    snapshot = core.read(source)
+    key = TASK['branch'] + ':' + 'b' * 64
+    checkpoint = {'status': stage, 'commit': 'a' * 40}
+    if stage == 'published':
+        checkpoint['number'] = 35
+    # PRManager saves the checkpoint before publish_prs records the terminal task.
+    snapshot['publications'][key] = checkpoint
+    core.dump(results / 'pr-state.json', snapshot)
+    with pytest.raises(ValueError, match='Incomplete publication'):
+        reconcile(source, folder, results)
+    assert source.read_bytes() == original
+    assert core.read(results / 'pr-state.json')['publications'][key] == checkpoint
