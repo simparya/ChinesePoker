@@ -255,3 +255,16 @@ def test_only_pinned_container_summary_reaches_runner(tmp_path):
                               env=dict(env, RESULT=expected + '\n', EXIT='0', TIP_EXIT=str(code)))
         assert proc.returncode != 0 and not output.read_text()
         assert report.read_text() == f'Research preflight failed — research — {reason}\n'
+
+
+def test_research_evaluation_checks_event_commit_before_install():
+    import subprocess
+
+    steps = workflow('ai-budget.yml')['jobs']['research-evaluation']['steps']
+    assert steps[0]['with'] == {'ref': '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': False}
+    guard = steps[1]
+    assert guard['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}'}
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    for sha, allowed in [(head, True), ('0' * 40, False), ('', False)]:
+        result = subprocess.run(['bash', '-ec', guard['run']], cwd=ROOT, env={'MAIN_SHA': sha})
+        assert (result.returncode == 0) == allowed

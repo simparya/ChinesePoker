@@ -753,9 +753,13 @@ jobs:
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
-        ref: ${{ needs.gate.outputs.main_sha }}
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
+    - name: Verify the event commit matches the gated default branch before installing dependencies
+      env:
+        MAIN_SHA: ${{ needs.gate.outputs.main_sha }}
+      run: test -n "$MAIN_SHA" && test "$(git rev-parse HEAD)" = "$MAIN_SHA"
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: '3.12'
