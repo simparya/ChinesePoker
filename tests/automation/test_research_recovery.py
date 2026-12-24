@@ -91,8 +91,9 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
     core.dump(folder / 'pr-manifest.json', {'branch': TASK['branch'], 'patch_sha256': 'b' * 64})
     core.dump(folder / 'state.json', snapshot)
     summary = tmp_path / 'summary'
-    def run(outcome, qa="success"):
-        env = dict(os.environ, RESTORED=outcome, QA_JOB="success", QA_DOWNLOAD=qa, PR_JOB="success", GITHUB_STEP_SUMMARY=str(summary), PYTHONPATH=str(ROOT))
+    assert '.ai-run/report-attempt' in steps[-1]['with']['path'].splitlines()
+    def run(outcome, qa="success", attempt=1):
+        env = dict(os.environ, GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT=str(attempt), RESTORED=outcome, QA_JOB="success", QA_DOWNLOAD=qa, PR_JOB="success", GITHUB_STEP_SUMMARY=str(summary), PYTHONPATH=str(ROOT))
         return subprocess.run(['bash', '-ec', recovery['run']], cwd=tmp_path, env=env, timeout=10).returncode
     assert run('failure') != 0
     assert 'Ledger recovery required' in summary.read_text()
@@ -102,8 +103,9 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch)
     (results / 'pr-results.json').unlink()
     assert run('success') != 0
     core.dump(results / 'pr-results.json', result)
-    for _ in range(2):
-        assert run('success') == 0
+    for attempt in (1, 2):
+        assert run('success', attempt=attempt) == 0
+        assert (folder / 'report-attempt').read_text() == f'42:{attempt}'
         recovered = core.read(folder / 'state.json')
         assert recovered['research_reservations'] == ledger['research_reservations']
         assert recovered['publications'] == {**ledger['publications'], key: result}

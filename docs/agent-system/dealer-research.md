@@ -208,6 +208,11 @@ maintainer resolves them using the [operations guide](operations.md).
 
 ### Adopt the recovered ledger
 
+The `report-attempt` file in `ai-state` identifies the run and attempt that
+published the research ledger. An interrupted rerun leaves an original
+first-attempt checkpoint usable. A replacement from a rerun still requires
+verification, as does an older archive without this file after a rerun.
+
 A fresh run blocks paid work and checkpoint uploads if the newest trusted
 checkpoint is an unreconciled research reservation. For a recoverable download
 failure, keep paid work paused and use the following procedure.

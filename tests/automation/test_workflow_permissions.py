@@ -260,7 +260,16 @@ def test_only_pinned_container_summary_reaches_runner(tmp_path):
 def test_research_evaluation_checks_event_commit_before_install():
     import subprocess
 
-    steps = workflow('ai-budget.yml')['jobs']['research-evaluation']['steps']
+    jobs = workflow('ai-budget.yml')['jobs']
+    pin, checkout = jobs['gate']['steps'][:2]
+    assert checkout['with']['ref'] == '${{ steps.pin.outputs.ref || github.event.repository.default_branch }}'
+    assert pin['env']['DEFAULT_BRANCH'] == '${{ github.event.repository.default_branch }}'
+    assert jobs['research-integration']['steps'][0]['with']['ref'] == '${{ needs.gate.outputs.main_sha }}'
+    for branch, expected in [('main', 'a' * 40), ('Main', 'main'), ('topic', 'main')]:
+        env = dict(DEFAULT_BRANCH='main', GITHUB_REF='refs/heads/' + branch, GITHUB_SHA='a' * 40,
+                   GITHUB_OUTPUT='/dev/stdout')
+        assert subprocess.check_output(['bash', '-ec', pin['run']], env=env, text=True).strip() == 'ref=' + expected
+    steps = jobs['research-evaluation']['steps']
     assert steps[0]['with'] == {'ref': '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': False}
     guard = steps[1]
     assert guard['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}'}

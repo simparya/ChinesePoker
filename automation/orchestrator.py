@@ -596,7 +596,16 @@ def restore(run_dir):
                     if artifact.get('name') != 'ai-state':
                         checkpoint['reason'] = 'unreconciled'
                         raise ValueError('Research reservation requires a reconciled report')
-                    if run['run_attempt'] > 1:
+                    # A rerun changes run_attempt even if it never replaces ai-state.
+                    original = f'{int(run_id)}:1'.encode()
+                    marker = 'report-attempt'
+                    if marker in archive.namelist():
+                        first_upload = (archive.namelist().count(marker) == 1
+                                        and archive.getinfo(marker).file_size == len(original)
+                                        and archive.read(marker) == original)
+                    else:
+                        first_upload = run['run_attempt'] == 1  # Legacy archive
+                    if not first_upload:
                         from .research_identity import digest_json
                         if os.environ.get('AI_RESEARCH_RECOVERY') != f'{run_id}:{digest_json(ledger)}':
                             checkpoint['reason'] = 'unverified'

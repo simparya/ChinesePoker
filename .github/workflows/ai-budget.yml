@@ -57,9 +57,19 @@ jobs:
       research_evaluate: ${{ steps.research-base.outputs.research_evaluate }}
       agent_timeout_minutes: ${{ steps.gate.outputs.agent_timeout_minutes }}
     steps:
+    - id: pin
+      if: vars.AI_RESEARCH_MODE == 'true' && inputs.mode == 'daily'
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        ref="$DEFAULT_BRANCH"
+        if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+          ref="$GITHUB_SHA"
+        fi
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
-        ref: ${{ github.event.repository.default_branch }}
+        ref: ${{ steps.pin.outputs.ref || github.event.repository.default_branch }}
         persist-credentials: false
     - id: base
       run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -686,6 +696,7 @@ jobs:
           echo 'Recover ai-budget-reservation and matching QA and publication artifacts from this run. Use automation.research_recovery offline before resuming. Do not rerun paid jobs.' >> "$GITHUB_STEP_SUMMARY"
           exit 1
         fi
+        printf '%s:%s' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > .ai-run/report-attempt
     - name: Write reports without an AI call
       if: always() && steps.reconcile.outcome != 'failure'
       env:
@@ -711,7 +722,9 @@ jobs:
         include-hidden-files: true
         name: ai-state
         overwrite: true
-        path: .ai-run/state.json
+        path: |
+          .ai-run/state.json
+          .ai-run/report-attempt
         retention-days: 90
   research-plan:
     needs: [gate, checks]
