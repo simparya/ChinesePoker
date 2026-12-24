@@ -45,6 +45,10 @@ def apply_outcome(state, folder, results):
     if (results / 'pr-state.json').exists() and not matches(record, published):
         raise ValueError('Publication attempt does not match reservation')
     qa = read(folder / 'qa-tests.json', {})
+    if any(test.get('returncode') == 1 for test in qa.get('tests', [])):
+        refusal = read(folder / 'qa-rejection.json', {})
+        if qa.get('passed') is not False or refusal.get('reason') != 'review':
+            raise ValueError('Missing terminal QA evidence for failed pytest')
     if published.get('status') == 'completed':
         if (folder / 'qa-rejection.json').exists():
             raise ValueError('Conflicting publication and refusal evidence')
@@ -106,3 +110,5 @@ if __name__ == '__main__':
     parser.add_argument('--results', type=Path, required=True)
     args = parser.parse_args()
     reconcile(args.reservation, args.run_dir, args.results)
+    from .research_identity import digest_json
+    print('Recovered ledger SHA-256', digest_json(read(args.run_dir / 'state.json')))

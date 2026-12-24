@@ -249,6 +249,7 @@ def decide(run_dir, mode):
             allow_paid=boolean(os.environ.get('AI_MANUAL_ALLOW_PAID'), False),
         )
     else:
+        state.state.pop('research_attempt', None)
         decision = choose_run(core.read(run_dir / 'checks.json'), state.state, config, mode,
                               key_available=boolean(os.environ.get('AI_KEY_AVAILABLE'), False),
                               manual=os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch',

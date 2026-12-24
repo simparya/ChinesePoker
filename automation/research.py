@@ -274,10 +274,13 @@ def integrate(core, args, config):
     assert_experimental_diff(api, plan['champion_commit'], sha)
     if integration_pr(api, branch, config.default_branch):
         return
-    evidence = {key: data[key] for key in ('experiment_id', 'rules_sha256', 'report_sha256', 'referee_sha',
-                                           'rules', 'seed', 'deals', 'budget', 'manifest_sha256',
-                                           'opponent_policies', 'hypothetical_mixture', 'opponent_mc_budget',
-                                           'environment', 'policies', 'paired', 'by_population', 'elapsed_seconds')}
+    from .research_identity import REGISTRATION_FIELDS
+    fields = {*REGISTRATION_FIELDS, 'purpose', 'max_seconds', 'experiment_id', 'rules_sha256',
+              'report_sha256', 'manifest_sha256', 'policies', 'paired', 'by_population',
+              'elapsed_seconds', 'command_template', 'limitations'}
+    if data.keys() != fields:
+        raise ValueError('Unexpected smoke report fields')
+    evidence = json.dumps(data, indent=2, sort_keys=True).replace('`', r'\u0060')
     daily_prs = ', '.join(f"#{entry['pr_number']}" for entry in status.values())
     api.request('POST', '/repos/' + api.repository + '/pulls', {
         'title': f"test(strategy): integrate {plan['id']} experiments",
@@ -285,7 +288,7 @@ def integrate(core, args, config):
         'body': f"Research hypothesis: {plan['hypothesis']}\n\n"
                 f"Champion: `{plan['champion_commit']}`\nChallenger: `{sha}`\n\n"
                 f"Daily research PRs: {daily_prs}\n\n"
-                'Paired smoke report:\n\n```json\n' + json.dumps(evidence, indent=2, sort_keys=True) + '\n```\n\n'
+                'Paired smoke report:\n\n```json\n' + evidence + '\n```\n\n'
                 'This draft integrates experimental code. Promotion requires a separately registered held-out evaluation.',
     })
 

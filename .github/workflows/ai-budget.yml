@@ -215,6 +215,7 @@ jobs:
       run: python -m pip install -r requirements.txt -r automation/security-requirements.txt
     - name: Restore durable run state and synchronize repository context
       env:
+        AI_RESEARCH_RECOVERY: ${{ vars.AI_RESEARCH_RECOVERY }}
         GH_TOKEN: ${{ github.token }}
         AI_AUTOMATION_DRY_RUN: ${{ needs.gate.outputs.dry_run }}
         RESEARCH_MAIN_SHA: ${{ needs.gate.outputs.main_sha }}

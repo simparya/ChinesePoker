@@ -409,12 +409,19 @@ def qa_check(run_dir, mode='daily'):
             reject(run_dir, task, 'type-error' if mypy.get('status') == 'failed' else 'unavailable')
         return value
     results = [execute_test(command, ROOT, timeout=600)]
+    tests = [{key: r[key] for key in ('command', 'returncode')} for r in results]
+    # pytest exit 1 means tests failed. Interruptions and timeouts have other codes.
+    if task.get('research') and tests[0]['returncode'] == 1:
+        value = {'passed': False, 'mypy': mypy, 'tests': tests}
+        dump(run_dir / 'qa-tests.json', value)
+        reject(run_dir, task)
+        return value
     change_list = read(run_dir / 'changes.json')
     quality = run_gate(ROOT, mode)
     scanners = scan(ROOT)
     tests_passed = bool(targets) and all(r['returncode'] == 0 and completed_tests(r['output']) for r in results)
     value = {'patch_sha256': patch_digest(change_list),
-             'tests': [{key: r[key] for key in ('command', 'returncode')} for r in results],
+             'tests': tests,
              'quality_gate': quality, 'mypy': mypy, 'scanners': scanners,
              'passed': (tests_passed and quality['passed'] and mypy_passed(mypy)
                         and clean_qa_scanners(scanners))}
@@ -581,7 +588,17 @@ def restore(run_dir):
                     checkpoint['reason'] = ('missing' if not candidates else
                                             'ambiguous' if len(candidates) > 1 else 'oversized')
                     raise ValueError('Expected one bounded ledger in the trusted state archive')
-                dump(run_dir / 'state.json', json.loads(archive.read(candidates[0])))
+                ledger = json.loads(archive.read(candidates[0]))
+                if ledger.get('research_attempt'):
+                    if artifact.get('name') != 'ai-state':
+                        checkpoint['reason'] = 'unreconciled'
+                        raise ValueError('Research reservation requires a reconciled report')
+                    if run['run_attempt'] > 1:
+                        from .research_identity import digest_json
+                        if os.environ.get('AI_RESEARCH_RECOVERY') != f'{run_id}:{digest_json(ledger)}':
+                            checkpoint['reason'] = 'unverified'
+                            raise ValueError('Rerun checkpoint differs from reviewed recovery')
+                dump(run_dir / 'state.json', ledger)
                 StateManager(run_dir / 'state.json')
                 return
     except Exception as exc:

@@ -143,3 +143,33 @@ def test_partial_publisher_state_cannot_replace_reservation(reservation, stage):
         reconcile(source, folder, results)
     assert source.read_bytes() == original
     assert core.read(results / 'pr-state.json')['publications'][key] == checkpoint
+
+
+@pytest.mark.parametrize('code', [1, 2, 124, -9])
+def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, code):
+    source, folder, results = reservation
+    monkeypatch.setattr(qa_gate, 'run_mypy', lambda root: {'status': 'passed', 'returncode': 0})
+    monkeypatch.setattr(core, 'execute_test', lambda command, *a, **kw: {
+        'command': command, 'returncode': code, 'output': '1 failed in 0.01s'})
+    monkeypatch.setattr(qa_gate, 'run_gate', lambda *a: {'passed': False})
+    monkeypatch.setattr('automation.security_scan.scan', lambda root: {})
+    core.dump(folder / 'changes.json', [])
+    monkeypatch.setattr(sys, 'argv', ['controller', 'qa-check', '--run-dir', str(folder)])
+    with pytest.raises(SystemExit) as refusal:
+        core.main()
+    assert refusal.value.code == 1
+    reconcile(source, folder, results)
+    record = core.read(folder / 'state.json')['tasks']['one']
+    path = folder / 'qa-rejection.json'
+    if code != 1:
+        assert record['status'] == 'running' and not path.exists()
+        return
+    assert record['status'] == 'failed' and record['error'] == core.QA_REJECTION
+    evidence = core.read(path)
+    assert evidence['reason'] == 'review'
+    core.dump(path, dict(evidence, attempts=2))
+    with pytest.raises(ValueError):
+        reconcile(source, folder, results)
+    path.unlink()
+    with pytest.raises(ValueError, match='terminal QA'):
+        reconcile(source, folder, results)

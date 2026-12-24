@@ -205,3 +205,25 @@ An interrupted check can leave a running attempt. Missing artifacts, older
 reservations without an attempt marker, mismatched outcomes and partial
 publication require manual reconciliation. Keep automation paused until a
 maintainer resolves them using the [operations guide](operations.md).
+
+### Adopt the recovered ledger
+
+A fresh run blocks paid work and checkpoint uploads if the newest trusted
+checkpoint is an unreconciled research reservation. For a recoverable download
+failure, keep paid work paused and use the following procedure.
+
+1. Confirm this is still the latest reservation and the original receipts
+   are available in Actions. Rerun only the original run's `report` job.
+   It reconstructs `ai-state` from the same artifacts without model calls.
+2. Compare its printed ledger SHA-256 with the verified offline replay above.
+   Set the repository variable `AI_RESEARCH_RECOVERY` to
+   `<original-run-id>:<offline-ledger-sha256>`. Use the printed canonical
+   digest. File formatting can change the raw file hash.
+3. Dispatch a fresh dry run without paid consent. Restore checks the run ID
+   and digest of the actual downloaded research ledger from a rerun.
+   Verify that the restore warning is gone and that the new checkpoint retains
+   the reviewed task outcome, charges and publication records. Clear the
+   variable after this checkpoint is saved, then resume normal scheduling.
+
+If artifacts are unavailable, the rerun fails, or the digest differs, keep
+paid work paused. A local file alone cannot replace an Actions checkpoint.
