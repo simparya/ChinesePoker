@@ -69,7 +69,7 @@ def test_stale_qa_rejected(reservation, field, value):
     assert core.read(source) == core.read(folder / 'state.json')
 
 
-def test_report_workflow_recovery_and_replay(tmp_path, reservation):
+def test_report_workflow_recovery_and_replay(tmp_path, reservation, monkeypatch):
     source, folder, results = reservation
     jobs = yaml.safe_load((ROOT / '.github/workflows/ai-budget.yml').read_text())['jobs']
     steps = jobs['report']['steps']
@@ -108,6 +108,10 @@ def test_report_workflow_recovery_and_replay(tmp_path, reservation):
         assert recovered['research_reservations'] == ledger['research_reservations']
         assert recovered['publications'] == {**ledger['publications'], key: result}
         assert recovered['tasks']['one'] == snapshot['tasks']['one']
+    monkeypatch.setenv('RESEARCH_RECONCILED', 'true')
+    monkeypatch.setenv('GITHUB_RUN_ATTEMPT', '2')
+    core.report(folder, 'daily')
+    assert core.read(folder / 'state.json') == recovered
     core.dump(folder / 'qa-rejection.json', {'task_id': 'one'})
     assert run('success') != 0
     (folder / 'qa-rejection.json').unlink()
@@ -145,12 +149,13 @@ def test_partial_publisher_state_cannot_replace_reservation(reservation, stage):
     assert core.read(results / 'pr-state.json')['publications'][key] == checkpoint
 
 
-@pytest.mark.parametrize('code', [1, 2, 124, -9])
-def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, code):
+@pytest.mark.parametrize('code,output', [(1, '1 failed in 0.01s'), (1, 'No module named pytest'),
+                                         (2, '1 failed'), (124, 'timeout'), (-9, '')])
+def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, code, output):
     source, folder, results = reservation
     monkeypatch.setattr(qa_gate, 'run_mypy', lambda root: {'status': 'passed', 'returncode': 0})
     monkeypatch.setattr(core, 'execute_test', lambda command, *a, **kw: {
-        'command': command, 'returncode': code, 'output': '1 failed in 0.01s'})
+        'command': command, 'returncode': code, 'output': output})
     monkeypatch.setattr(qa_gate, 'run_gate', lambda *a: {'passed': False})
     monkeypatch.setattr('automation.security_scan.scan', lambda root: {})
     core.dump(folder / 'changes.json', [])
@@ -161,7 +166,7 @@ def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, 
     reconcile(source, folder, results)
     record = core.read(folder / 'state.json')['tasks']['one']
     path = folder / 'qa-rejection.json'
-    if code != 1:
+    if code != 1 or 'failed' not in output:
         assert record['status'] == 'running' and not path.exists()
         return
     assert record['status'] == 'failed' and record['error'] == core.QA_REJECTION

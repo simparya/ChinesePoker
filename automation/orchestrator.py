@@ -410,11 +410,14 @@ def qa_check(run_dir, mode='daily'):
         return value
     results = [execute_test(command, ROOT, timeout=600)]
     tests = [{key: r[key] for key in ('command', 'returncode')} for r in results]
-    # pytest exit 1 means tests failed. Interruptions and timeouts have other codes.
+    # Python can also exit 1 before pytest starts. Keep raw output private.
     if task.get('research') and tests[0]['returncode'] == 1:
+        failed = bool(re.search(r'\b[1-9]\d* failed\b', results[0]['output']))
+        tests[0]['status'] = 'failed' if failed else 'inconclusive'
         value = {'passed': False, 'mypy': mypy, 'tests': tests}
         dump(run_dir / 'qa-tests.json', value)
-        reject(run_dir, task)
+        if failed:
+            reject(run_dir, task)
         return value
     change_list = read(run_dir / 'changes.json')
     quality = run_gate(ROOT, mode)
@@ -674,6 +677,9 @@ def report(run_dir, mode):
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
             stream.write(path.read_text())
+    # A report-only recovery must publish the exact ledger reviewed offline.
+    if reconciled and state.state.get('research_attempt') and os.environ.get('GITHUB_RUN_ATTEMPT', '1') != '1':
+        return value
     if value['completed']:
         state.state['last_success_sha'] = context.get('base_sha')
     state.state['history'] = (state.state.get('history', []) + [{'mode': mode, 'completed': value['completed'], 'at': datetime.now().isoformat()}])[-100:]
