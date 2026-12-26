@@ -180,3 +180,43 @@ def test_pytest_failure_requires_same_attempt_refusal(reservation, monkeypatch, 
     path.unlink()
     with pytest.raises(ValueError, match='terminal QA'):
         reconcile(source, folder, results)
+
+
+def test_zero_pr_budget_preserves_approved_attempt(reservation, valid_manifest, monkeypatch):
+    from types import SimpleNamespace
+    from automation import research
+    from automation.validation import patch_digest
+
+    source, folder, results = reservation
+    changes = [{'path': 'agents/research_candidate.py', 'content': 'EXPERIMENTAL = True\n'}]
+    digest = patch_digest(changes)
+    manifest = dict(valid_manifest, branch=TASK['branch'], base='research/2026-50-pruning',
+                    changes=changes, patch_sha256=digest, qa=dict(valid_manifest['qa'], patch_sha256=digest))
+    core.dump(folder / 'context.json', {'base': manifest['base'], 'base_sha': manifest['base_sha']})
+    core.dump(folder / 'pr-manifest.json', manifest)
+    core.dump(folder / 'qa-tests.json', {'passed': True, 'patch_sha256': digest})
+    api = SimpleNamespace(repository='owner/project', list_pulls=lambda state: [])
+    monkeypatch.setattr(core, 'client', lambda write: api)
+    monkeypatch.setattr(research, 'bind_remote_target', lambda *args: None)
+    monkeypatch.setenv('AI_AUTOMATION_DRY_RUN', 'false')
+    monkeypatch.setenv('AI_AUTOMATION_STAGE', 'features')
+    monkeypatch.setenv('AI_MAX_PRS', '0')
+    core.publish_prs(folder)
+    receipt = core.read(folder / 'pr-results.json')
+    assert receipt == {'status': 'deferred-budget', 'branch': TASK['branch']}
+    snapshot = core.read(folder / 'state.json')
+    core.dump(results / 'pr-results.json', receipt)
+    core.dump(results / 'pr-state.json', snapshot)
+    for _ in range(2):
+        reconcile(source, folder, results)
+        assert core.read(folder / 'state.json') == core.read(source)
+        assert core.read(folder / 'pr-results.json') == receipt
+
+    core.dump(results / 'pr-results.json', dict(receipt, branch='other'))
+    with pytest.raises(ValueError):
+        reconcile(source, folder, results)
+    core.dump(results / 'pr-results.json', receipt)
+    snapshot['publications'][TASK['branch'] + ':' + digest] = {'status': 'branch-created'}
+    core.dump(results / 'pr-state.json', snapshot)
+    with pytest.raises(ValueError):
+        reconcile(source, folder, results)

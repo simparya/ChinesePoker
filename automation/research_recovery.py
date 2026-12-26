@@ -50,20 +50,27 @@ def apply_outcome(state, folder, results):
         refusal = read(folder / 'qa-rejection.json', {})
         if qa.get('passed') is not False or refusal.get('reason') != 'review':
             raise ValueError('Missing terminal QA evidence for failed pytest')
-    if published.get('status') == 'completed':
+    receipt = read(results / 'pr-results.json')
+    deferred = receipt == {'status': 'deferred-budget', 'branch': spec['branch']}
+    if deferred or published.get('status') == 'completed':
         if (folder / 'qa-rejection.json').exists():
             raise ValueError('Conflicting publication and refusal evidence')
-        result = published['result']
-        if (published.get('specification') != spec or qa.get('passed') is not True
-                or result != read(results / 'pr-results.json')
-                or result.get('status') not in ('published', 'duplicate')
-                or type(result.get('number')) is not int or result['number'] <= 0):
+        if published.get('specification') != spec or qa.get('passed') is not True:
             raise ValueError('Publication does not match reservation')
         manifest = read(folder / 'pr-manifest.json', {})
         digest = manifest.get('patch_sha256', '')
         if (manifest.get('branch') != spec['branch'] or not re.fullmatch('[a-f0-9]{64}', digest)
                 or qa.get('patch_sha256') != digest):
             raise ValueError('Missing matching QA patch digest')
+        if deferred:
+            # The publisher checks the budget before writing a commit, branch or PR.
+            if published != record or snapshot.get('publications') != state['publications']:
+                raise ValueError('Conflicting budget deferral checkpoint')
+            return
+        result = published['result']
+        if (result != receipt or result.get('status') not in ('published', 'duplicate')
+                or type(result.get('number')) is not int or result['number'] <= 0):
+            raise ValueError('Publication does not match reservation')
         if result['status'] == 'published':
             key = spec['branch'] + ':' + digest
             prior = state['publications'].get(key, {})
