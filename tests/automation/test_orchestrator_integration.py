@@ -40,6 +40,7 @@ def test_prepare_uses_repository_scoped_api_paths(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('conclusion,problem', [
     ('success', None), ('failure', None), ('cancelled', None),
+    ('cancelled', 'original'), ('cancelled', 'replacement'), ('failure', 'unreconciled'), ('success', 'unverified'), ('success', 'mismatch'), ('success', 'adopted'),
     ('success', 'missing'), ('success', 'ambiguous'), ('success', 'oversized'),
 ])
 def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, monkeypatch, conclusion, problem):
@@ -47,11 +48,24 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     ledger = {'version': 1, 'tasks': {'done': {'status': 'completed', 'attempts': 1},
                                    'pending': {'status': 'running', 'attempts': 1}},
               'findings': {}, 'publications': {}, 'history': []}
+    if problem in ('original', 'replacement', 'unreconciled', 'unverified', 'mismatch', 'adopted'):
+        from automation.research_identity import digest_json
+        ledger['research_attempt'] = 'done'
+        digest = digest_json(ledger)
+        expected = 43 if problem == 'unverified' else 42
+        if problem == 'mismatch':
+            ledger['tasks']['done']['status'] = 'running'
+        if problem in ('original', 'replacement'):
+            monkeypatch.delenv('AI_RESEARCH_RECOVERY', raising=False)
+        else:
+            monkeypatch.setenv('AI_RESEARCH_RECOVERY', f'{expected}:{digest}')
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         if problem != 'missing':
             padding = ' ' * 2_000_001 if problem == 'oversized' else ''
             archive.writestr('state.json', json.dumps(ledger) + padding)
+        if problem in ('original', 'replacement', 'adopted'):
+            archive.writestr('report-attempt', '42:1' if problem == 'original' else '42:2')
         if problem == 'ambiguous':
             archive.writestr('.ai-run/state.json', json.dumps(ledger))
     older = io.BytesIO()
@@ -60,10 +74,11 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     class API:
         def request(self, method, path):
             if path.startswith('/repos/simparya/ChinesePoker/actions/artifacts?'):
-                return {'artifacts': [{'id': i, 'expired': False, 'workflow_run': {'id': 42}}
+                name = 'ai-budget-reservation' if problem == 'unreconciled' else 'ai-state'
+                return {'artifacts': [{'id': i, 'name': name, 'expired': False, 'workflow_run': {'id': 42}}
                                       for i in (14, 15)]}
             assert path == '/repos/simparya/ChinesePoker/actions/runs/42'
-            return {'conclusion': conclusion, 'head_branch': 'main', 'event': 'schedule',
+            return {'conclusion': conclusion, 'run_attempt': 2, 'head_branch': 'main', 'event': 'schedule',
                     'path': '.github/workflows/ai-daily-maintenance.yml',
                     'head_repository': {'full_name': 'simparya/ChinesePoker'}}
     class Response(io.BytesIO):
@@ -86,12 +101,12 @@ def test_restore_loads_persisted_task_history_from_github_artifact(tmp_path, mon
     summary = tmp_path / 'summary'
     monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
     orchestrator.restore(folder)
-    if problem:
+    if problem and problem not in ('original', 'adopted'):
         assert len(downloads) == 1
         warning = orchestrator.read(folder / 'restore-warning.json')
         assert warning['state_restored'] is False
         assert (warning['run_id'], warning['artifact_id']) == (42, 15)
-        assert warning['reason'] == problem
+        assert warning['reason'] == ('unverified' if problem in ('mismatch', 'replacement') else problem)
         assert 'artifact 15' in summary.read_text() and 'run 42' in summary.read_text()
         assert 'synthetic-read-credential' not in summary.read_text()
         assert not StateManager(folder / 'state.json').state['tasks']

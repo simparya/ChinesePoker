@@ -38,6 +38,7 @@ def ready_base(branch, target):
 
 def decision(context, checks, state, config, mode, *, key_available, manual, allow_paid, now=None):
     from .research_ledger import next_task, recover_plan
+    state.state.pop("research_attempt", None)
     now = datetime.now(ZONE) if now is None else now.astimezone(ZONE)
     result = {'run_ai': False, 'allow_implementation': False, 'mode': mode,
               'role': 'feature-researcher', 'max_calls': 0, 'work_kind': 'research', 'fingerprint': None}
@@ -80,6 +81,7 @@ def decision(context, checks, state, config, mode, *, key_available, manual, all
     reservations[day.isoformat()] = {'calls': 2, 'cents': 2 * call_cents}
     state.state['research_reservations'] = dict(sorted(reservations.items())[-28:])
     state.state['tasks'][task['task_id']]['specification'] = task
+    state.state['research_attempt'] = task['task_id']
     state.save()
     return dict(result, run_ai=True, allow_implementation=True, max_calls=2,
                 research_task=task, fingerprint=task['task_id'], reason='Reserved coding and independent QA')
@@ -265,12 +267,20 @@ def integrate(core, args, config):
             or set(data.get('policies', {})) != {'champion', 'challenger'}
             or any(row.get('illegal_arrangements') != 0 for row in data['policies'].values())):
         raise ValueError('Missing or stale Saturday benchmark evidence')
+    from .research_identity import verify_artifact
+    if data.get('version') != 2 or data.get('referee_sha') != core.git('rev-parse', 'HEAD'):
+        raise ValueError('Unexpected smoke report version or referee')
+    verify_artifact(data)
     assert_experimental_diff(api, plan['champion_commit'], sha)
     if integration_pr(api, branch, config.default_branch):
         return
-    evidence = {key: data[key] for key in ('referee_sha', 'rules', 'seed', 'deals', 'budget', 'manifest_sha256',
-                                           'opponent_policies', 'hypothetical_mixture', 'opponent_mc_budget',
-                                           'environment', 'policies', 'paired', 'by_population', 'elapsed_seconds')}
+    from .research_identity import REGISTRATION_FIELDS
+    fields = {*REGISTRATION_FIELDS, 'purpose', 'max_seconds', 'experiment_id', 'rules_sha256',
+              'report_sha256', 'manifest_sha256', 'policies', 'paired', 'by_population',
+              'elapsed_seconds', 'command_template', 'limitations'}
+    if data.keys() != fields:
+        raise ValueError('Unexpected smoke report fields')
+    evidence = json.dumps(data, indent=2, sort_keys=True).replace('`', r'\u0060')
     daily_prs = ', '.join(f"#{entry['pr_number']}" for entry in status.values())
     api.request('POST', '/repos/' + api.repository + '/pulls', {
         'title': f"test(strategy): integrate {plan['id']} experiments",
@@ -278,7 +288,7 @@ def integrate(core, args, config):
         'body': f"Research hypothesis: {plan['hypothesis']}\n\n"
                 f"Champion: `{plan['champion_commit']}`\nChallenger: `{sha}`\n\n"
                 f"Daily research PRs: {daily_prs}\n\n"
-                'Paired smoke report:\n\n```json\n' + json.dumps(evidence, indent=2, sort_keys=True) + '\n```\n\n'
+                'Paired smoke report:\n\n```json\n' + evidence + '\n```\n\n'
                 'This draft integrates experimental code. Promotion requires a separately registered held-out evaluation.',
     })
 

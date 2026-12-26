@@ -47,6 +47,9 @@ The archive must contain exactly one ledger at `state.json` or
 
 ### Ledger recovery required
 
+For an unreconciled research reservation or an unverified report rerun,
+follow [the research adoption procedure](dealer-research.md#adopt-the-recovered-ledger).
+
 The Actions summary identifies the affected run and artifact when available.
 A restore warning blocks paid calls and ledger uploads. An empty local ledger
 is only for diagnostics. Retrying can resolve a transient download failure,

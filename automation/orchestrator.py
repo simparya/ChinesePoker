@@ -398,14 +398,33 @@ def qa_check(run_dir, mode='daily'):
     # Never accept commands proposed by the coding agent for the trusted QA gate.
     targets = sorted(p.as_posix() for p in (ROOT / 'tests').rglob('test_*.py'))
     command = [sys.executable, '-m', 'pytest', *[str(Path(p).relative_to(ROOT)) for p in targets], '-q']
+    (run_dir / 'qa-rejection.json').unlink(missing_ok=True)
     mypy = run_mypy(ROOT)
+    task = read(run_dir / 'task.json') or {}
+    if task.get('research') and not mypy_passed(mypy):
+        # Persist the refusal before qa-check exits nonzero and skips finalize.
+        value = {'passed': False, 'mypy': mypy}
+        dump(run_dir / 'qa-tests.json', value)
+        if mypy.get('status') != 'interrupted':
+            reject(run_dir, task, 'type-error' if mypy.get('status') == 'failed' else 'unavailable')
+        return value
     results = [execute_test(command, ROOT, timeout=600)]
+    tests = [{key: r[key] for key in ('command', 'returncode')} for r in results]
+    # Python can also exit 1 before pytest starts. Keep raw output private.
+    if task.get('research') and tests[0]['returncode'] == 1:
+        failed = bool(re.search(r'\b[1-9]\d* failed\b', results[0]['output']))
+        tests[0]['status'] = 'failed' if failed else 'inconclusive'
+        value = {'passed': False, 'mypy': mypy, 'tests': tests}
+        dump(run_dir / 'qa-tests.json', value)
+        if failed:
+            reject(run_dir, task)
+        return value
     change_list = read(run_dir / 'changes.json')
     quality = run_gate(ROOT, mode)
     scanners = scan(ROOT)
     tests_passed = bool(targets) and all(r['returncode'] == 0 and completed_tests(r['output']) for r in results)
     value = {'patch_sha256': patch_digest(change_list),
-             'tests': [{key: r[key] for key in ('command', 'returncode')} for r in results],
+             'tests': tests,
              'quality_gate': quality, 'mypy': mypy, 'scanners': scanners,
              'passed': (tests_passed and quality['passed'] and mypy_passed(mypy)
                         and clean_qa_scanners(scanners))}
@@ -414,6 +433,19 @@ def qa_check(run_dir, mode='daily'):
 
 
 QA_REJECTION = 'Independent QA or tests rejected the patch'
+
+
+REFUSALS = {'review': QA_REJECTION, 'type-error': 'mypy reported type errors',
+            'unavailable': 'mypy unavailable or unable to check the patch'}
+
+
+def reject(run_dir, task, reason='review'):
+    state = StateManager(run_dir / 'state.json')
+    state.fail(task['task_id'], REFUSALS[reason])
+    if task.get('research'):
+        record = state.state['tasks'][task['task_id']]
+        dump(run_dir / 'qa-rejection.json', {'task_id': task['task_id'], 'reason': reason, **{
+            k: record.get(k) for k in ('attempts', 'started_at', 'finished_at')}})
 
 
 def finalize(run_dir):
@@ -430,13 +462,7 @@ def finalize(run_dir):
                 and clean_qa_scanners(tests.get('scanners', {})))
     if not approved or tests.get('patch_sha256') != patch_digest(change_list):
         if task:
-            state = StateManager(run_dir / 'state.json')
-            state.fail(task['task_id'], QA_REJECTION)
-            if task.get('research'):
-                # The report restores the controller ledger over the QA ledger.
-                record = state.state['tasks'][task['task_id']]
-                dump(run_dir / 'qa-rejection.json', {'task_id': task['task_id'], **{
-                    k: record.get(k) for k in ('attempts', 'started_at', 'finished_at')}})
+            reject(run_dir, task)
         outputs(publish_pr=False)
         return None
     # Detect any edits made during review after the recorded patch was applied.
@@ -565,7 +591,26 @@ def restore(run_dir):
                     checkpoint['reason'] = ('missing' if not candidates else
                                             'ambiguous' if len(candidates) > 1 else 'oversized')
                     raise ValueError('Expected one bounded ledger in the trusted state archive')
-                dump(run_dir / 'state.json', json.loads(archive.read(candidates[0])))
+                ledger = json.loads(archive.read(candidates[0]))
+                if ledger.get('research_attempt'):
+                    if artifact.get('name') != 'ai-state':
+                        checkpoint['reason'] = 'unreconciled'
+                        raise ValueError('Research reservation requires a reconciled report')
+                    # A rerun changes run_attempt even if it never replaces ai-state.
+                    original = f'{int(run_id)}:1'.encode()
+                    marker = 'report-attempt'
+                    if marker in archive.namelist():
+                        first_upload = (archive.namelist().count(marker) == 1
+                                        and archive.getinfo(marker).file_size == len(original)
+                                        and archive.read(marker) == original)
+                    else:
+                        first_upload = run['run_attempt'] == 1  # Legacy archive
+                    if not first_upload:
+                        from .research_identity import digest_json
+                        if os.environ.get('AI_RESEARCH_RECOVERY') != f'{run_id}:{digest_json(ledger)}':
+                            checkpoint['reason'] = 'unverified'
+                            raise ValueError('Rerun checkpoint differs from reviewed recovery')
+                dump(run_dir / 'state.json', ledger)
                 StateManager(run_dir / 'state.json')
                 return
     except Exception as exc:
@@ -589,15 +634,16 @@ def report(run_dir, mode):
     rejection = read(run_dir / 'qa-rejection.json', {})
     task_id = (task or {}).get('task_id')
     reserved = state.state['tasks'].get(task_id, {})
-    research_task = bool(task and task.get('research'))
+    reconciled = os.environ.get('RESEARCH_RECONCILED') == 'true'
+    research_task = bool(task and task.get('research') and not reconciled)
     if (research_task and reserved.get('status') == 'running' and isinstance(rejection, dict)
             and rejection.get('task_id') == task_id
             and type(rejection.get('attempts')) is int and rejection['attempts'] == reserved.get('attempts')
             and reserved.get('started_at') and rejection.get('started_at') == reserved['started_at']
             and isinstance(rejection.get('finished_at'), str)
             and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?\+00:00', rejection['finished_at'])):
-        reserved.update(status='failed', error=QA_REJECTION, finished_at=rejection['finished_at'])
-    for filename in ('issue-state.json', 'pr-state.json'):
+        reserved.update(status='failed', error=REFUSALS[rejection.get('reason', 'review')], finished_at=rejection['finished_at'])
+    for filename in (() if reconciled else ('issue-state.json', 'pr-state.json')):
         snapshot = read(run_dir / filename)
         if snapshot:
             for field in ('findings', 'publications', 'tasks'):
@@ -620,6 +666,9 @@ def report(run_dir, mode):
         role_statuses[path.stem] = response['status']
     completed = (analysis.get('complete', False) and jobs_passed and not context.get('errors')
                  and all(status == 'ok' for status in role_statuses.values()))
+    if reconciled and state.state.get('research_attempt'):
+        current = state.state['tasks'][state.state['research_attempt']]
+        completed = completed and current['status'] == 'completed'
     if task and (not qa.get('passed') or state.state['tasks'].get(task_id, {}).get('status') == 'failed'):
         completed = False
     value = {'mode': mode, 'completed': completed, 'job_results': {key: item.get('result') for key, item in job_results.items()}, 'agents': role_statuses,
@@ -637,6 +686,9 @@ def report(run_dir, mode):
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
             stream.write(path.read_text())
+    # A report-only recovery must publish the exact ledger reviewed offline.
+    if reconciled and state.state.get('research_attempt') and os.environ.get('GITHUB_RUN_ATTEMPT', '1') != '1':
+        return value
     if value['completed']:
         state.state['last_success_sha'] = context.get('base_sha')
     state.state['history'] = (state.state.get('history', []) + [{'mode': mode, 'completed': value['completed'], 'at': datetime.now().isoformat()}])[-100:]

@@ -1,6 +1,5 @@
 """Bounded champion/challenger trials on paired four-player competition tables."""
 import argparse
-import hashlib
 import io
 import json
 import platform
@@ -18,6 +17,7 @@ import numpy as np
 
 from agents.opponent_simulator import DEFAULT_MIXTURE, arrange, scenarios
 from automation.process_paths import git_executable
+from automation.research_identity import digest_json, experiment_identity, verify_design
 from automation.research_promotion import (
     REGISTRATION_FIELDS, check_registration, number, validate_paired_evidence, validate_promotion_limits,
     validate_research_week,
@@ -39,6 +39,7 @@ OPPONENT_MC_BUDGET = 4
 REGISTERED_REFEREE_FILES = (
     'evaluation/research_registration.py',
     'automation/research_promotion.py',
+    'automation/research_identity.py',
     'automation/process_paths.py',
 )
 
@@ -172,6 +173,8 @@ def summarize(tables, runs, rules):
 
 
 def validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds):
+    if not all(type(value) is int for value in (deals, budget, seed, max_seconds)):
+        raise ValueError('Experiment counts, seed and deadline must be integers')
     if not (2 <= deals <= MAX_DEALS and 2 <= budget <= MAX_BUDGET and 0 <= seed < 2**32
             and 1 <= max_seconds <= MAX_SECONDS):
         raise ValueError('Experiment outside supported bounds')
@@ -207,8 +210,12 @@ def experiment_environment():
 def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='smoke',
               challenger_method='full', max_seconds=180, root=ROOT, registration=None, before_cases=None):
     validate_experiment(deals, budget, seed, purpose, challenger_method, max_seconds)
+    if purpose == 'heldout' and registration is None:
+        raise ValueError('Held-out evaluation requires a registration')
     if registration is not None and purpose != 'heldout':
         raise ValueError('A registration requires a held-out evaluation')
+    if registration is not None and registration.get('version') not in (1, 2):
+        raise ValueError('Unsupported registration version')
 
     started = time.monotonic()
 
@@ -218,8 +225,7 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
             raise TimeoutError('Research runtime budget exhausted')
         return seconds
 
-    extra_files = REGISTERED_REFEREE_FILES if registration is not None else ()
-    identities = pinned_revisions(root, champion, challenger, extra_referee_files=extra_files)
+    identities = pinned_revisions(root, champion, challenger, extra_referee_files=REGISTERED_REFEREE_FILES)
     with tempfile.TemporaryDirectory(prefix='dealer-benchmark-') as temporary:
         snapshot_root = Path(temporary).resolve()
         snapshots = {name: snapshot_root / name for name in ('champion', 'challenger')}
@@ -228,18 +234,26 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
         rules = load_rules(snapshots['champion'] / 'config/rules.yaml')
         design = experiment_design(rules, deals, budget, seed)
         report = {
-            'version': 1, 'purpose': purpose, **identities, **design,
+            'version': registration['version'] if registration is not None else 2,
+            'purpose': purpose, **identities, **design,
             'methods': {'champion': 'full', 'challenger': challenger_method},
             'environment': experiment_environment(),
         }
         if registration is not None and any(report[field] != registration[field] for field in REGISTRATION_FIELDS):
             raise ValueError('The registered design does not match this referee, policy pair, or environment')
+        if report['version'] == 2:
+            report['max_seconds'] = max_seconds
+            if registration is not None:
+                verify_design(registration)
+                report.update(research_week=registration['research_week'], promotion=registration['promotion'])
+            report.update(experiment_identity(report))
+            if registration is not None and report['experiment_id'] != registration['experiment_id']:
+                raise ValueError('Experiment identity differs from registration')
         if before_cases is not None:
             remaining()
             before_cases()
         observations, tables = cases(rules, deals, budget, seed, remaining)
-        encoded = json.dumps([design, observations, tables], sort_keys=True, separators=(',', ':'))
-        manifest = hashlib.sha256(encoded.encode()).hexdigest()
+        manifest = digest_json([design, observations, tables])
         if registration is not None and registration.get('manifest_sha256', manifest) != manifest:
             raise ValueError('Generated tables do not match the registered manifest')
         shared = {'rules': rules.metadata(), 'mixture': DEFAULT_MIXTURE, 'observations': observations}
@@ -247,18 +261,36 @@ def benchmark(champion, challenger, *, deals=3, budget=4, seed=82001, purpose='s
                 for name, snapshot in snapshots.items()}
         metrics, paired, by_population = summarize(tables, runs, rules)
     remaining()
-    return {
-        **report, 'manifest_sha256': manifest,
-        'policies': metrics, 'paired': paired, 'by_population': by_population,
-        'elapsed_seconds': time.monotonic() - started,
-    }
+    report.update(manifest_sha256=manifest, policies=metrics, paired=paired,
+                  by_population=by_population, elapsed_seconds=time.monotonic() - started)
+    if report['version'] == 2:
+        if purpose == 'smoke':
+            command = ['python', '-m', 'evaluation.research', '--purpose', 'smoke',
+                       '--champion', champion, '--challenger', challenger, '--challenger-method', challenger_method,
+                       '--deals', str(deals), '--budget', str(budget), '--seed', str(seed),
+                       '--max-seconds', str(max_seconds)]
+        else:
+            command = ['python', '-m', 'evaluation.research', '--registration', '<private-registration>']
+        report['command_template'] = [*command, '--output', '<fresh-output>']
+        report['limitations'] = ['Static opponent populations', 'Timing and peak memory depend on the runner']
+        if purpose == 'smoke':
+            report['limitations'].append('Development only. Ineligible for promotion.')
+        report['report_sha256'] = digest_json(report)
+    return report
 
 
-def benchmark_registered(registration, *, max_seconds=180, root=ROOT, before_cases=None):
+def benchmark_registered(registration, *, max_seconds=None, root=ROOT, before_cases=None):
     """Check a frozen design and score its exact held-out settings."""
     if (not isinstance(registration, dict) or type(registration.get('version')) is not int
-            or registration['version'] != 1):
-        raise ValueError('A version 1 registration is required')
+            or registration['version'] not in (1, 2)):
+        raise ValueError('A supported registration is required')
+    if registration['version'] == 2:
+        verify_design(registration)
+        if max_seconds is not None and max_seconds != registration['max_seconds']:
+            raise ValueError('The time budget must match the registration')
+        max_seconds = registration['max_seconds']
+    elif max_seconds is None:
+        max_seconds = 180
     validate_research_week(registration['research_week'])
     validate_promotion_limits(registration['deals'], registration['promotion'])
     if any(type(registration[field]) is not int for field in ('seed', 'budget')):
@@ -347,6 +379,8 @@ def main():
         parser.error('The report directory must exist before evaluation')
     if registration_path is not None and options.keys() - {'max_seconds'}:
         parser.error('--registration supplies the revisions, seed, purpose, method, deals, and budget')
+    if registration_path is None and options.get('purpose') == 'heldout':
+        parser.error('Held-out evaluation requires --registration')
     if registration_path is None and not {'champion', 'challenger'} <= options.keys():
         parser.error('Supply --registration or both --champion and --challenger')
     reserved = False

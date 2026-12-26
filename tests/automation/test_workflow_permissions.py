@@ -132,11 +132,11 @@ def test_frozen_research_uses_pinned_controller_before_spending_and_in_qa(tmp_pa
     assert verify['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}',
                              'HEAD_SHA': '${{ needs.gate.outputs.base_sha }}',
                              'EVALUATE': '${{ needs.gate.outputs.research_evaluate }}'}
-    assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 2
+    assert 'docker run --rm' in verify['run'] and verify['run'].count(',readonly') == 4
     assert 'cache: pip' not in (ROOT / '.github/workflows/ai-budget.yml').read_text()
     script = (ROOT / 'automation/research_preflight.sh').read_text()
     draft = script.split('if [[ "$1" == research && "$EVALUATE" != true ]]; then', 1)[1].split('  fi', 1)[0]
-    assert 'requirements-dev.txt' in draft and 'mypy --config-file' in draft
+    assert 'requirements-dev.txt' in script.split('cd /tmp')[0] and 'mypy --config-file' in draft
     assert script.index('git checkout --detach') < script.index(draft) < script.index('budget research-checks')
     assert qa.index(setup) < next(i for i, step in enumerate(qa) if 'orchestrator apply-patch' in step.get('run', ''))
 
@@ -255,3 +255,25 @@ def test_only_pinned_container_summary_reaches_runner(tmp_path):
                               env=dict(env, RESULT=expected + '\n', EXIT='0', TIP_EXIT=str(code)))
         assert proc.returncode != 0 and not output.read_text()
         assert report.read_text() == f'Research preflight failed — research — {reason}\n'
+
+
+def test_research_evaluation_checks_event_commit_before_install():
+    import subprocess
+
+    jobs = workflow('ai-budget.yml')['jobs']
+    pin, checkout = jobs['gate']['steps'][:2]
+    assert checkout['with']['ref'] == '${{ steps.pin.outputs.ref || github.event.repository.default_branch }}'
+    assert pin['env']['DEFAULT_BRANCH'] == '${{ github.event.repository.default_branch }}'
+    assert jobs['research-integration']['steps'][0]['with']['ref'] == '${{ needs.gate.outputs.main_sha }}'
+    for branch, expected in [('main', 'a' * 40), ('Main', 'main'), ('topic', 'main')]:
+        env = dict(DEFAULT_BRANCH='main', GITHUB_REF='refs/heads/' + branch, GITHUB_SHA='a' * 40,
+                   GITHUB_OUTPUT='/dev/stdout')
+        assert subprocess.check_output(['bash', '-ec', pin['run']], env=env, text=True).strip() == 'ref=' + expected
+    steps = jobs['research-evaluation']['steps']
+    assert steps[0]['with'] == {'ref': '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': False}
+    guard = steps[1]
+    assert guard['env'] == {'MAIN_SHA': '${{ needs.gate.outputs.main_sha }}'}
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    for sha, allowed in [(head, True), ('0' * 40, False), ('', False)]:
+        result = subprocess.run(['bash', '-ec', guard['run']], cwd=ROOT, env={'MAIN_SHA': sha})
+        assert (result.returncode == 0) == allowed

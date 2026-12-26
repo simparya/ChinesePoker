@@ -95,7 +95,7 @@ python -m evaluation.research --registration registration.json --output final-re
 ```
 
 Recovery uses the existing file and generates no new deals. A successful
-recovery confirms that all version 1 report fields are present, the registered
+recovery checks the required metrics and applicable version 2 checksums, the registered
 design matches, and file and directory sync completed. Use independent review
 to establish provenance. If the report is missing, incomplete, or mismatched,
 preserve the run marker and consult the evaluator's durable copies. Reconcile

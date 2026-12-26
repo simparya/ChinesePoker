@@ -13,9 +13,9 @@ from subprocess import SubprocessError  # nosec B404
 import sys
 from tempfile import TemporaryDirectory
 
+from automation.research_identity import experiment_identity
 from automation.research_promotion import validate_promotion_limits, validate_research_week
 from evaluation.research import (
-    MAX_SECONDS,
     REGISTERED_REFEREE_FILES,
     ROOT,
     experiment_design,
@@ -38,9 +38,9 @@ REPORT_LOCK_DIRECTORY = '.dealer-report-locks'
 
 
 def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
-             challenger_method='experimental', promotion=None, root=ROOT):
+             challenger_method='experimental', promotion=None, max_seconds=180, root=ROOT):
     """Write no policy code and generate no deals while describing the experiment."""
-    validate_experiment(deals, budget, seed, 'heldout', challenger_method, MAX_SECONDS)
+    validate_experiment(deals, budget, seed, 'heldout', challenger_method, max_seconds)
     validate_research_week(research_week)
     if type(seed) is not int or type(budget) is not int:
         raise ValueError('Held-out seed and scenario budget must be integers')
@@ -59,11 +59,13 @@ def register(champion, challenger, *, research_week, seed, deals=40, budget=16,
         rules = load_rules(champion_path / 'config/rules.yaml')
         if challenger_method == 'experimental' and not (challenger_path / 'agents/research_candidate.py').is_file():
             raise ValueError('The challenger revision has no experimental entry point')
-    return {
-        'version': 1, 'research_week': research_week, **revisions, **experiment_design(rules, deals, budget, seed),
+    design = {
+        'version': 2, 'purpose': 'heldout', 'research_week': research_week, 'max_seconds': max_seconds,
+        **revisions, **experiment_design(rules, deals, budget, seed),
         'methods': {'champion': 'full', 'challenger': challenger_method},
         'environment': experiment_environment(), 'promotion': limits,
     }
+    return {**design, **experiment_identity(design)}
 
 
 def read_seed(path):
@@ -235,6 +237,7 @@ def main():
     parser.add_argument('--seed-file', type=Path, required=True, help='private file containing the held-out seed')
     parser.add_argument('--deals', type=int, default=40)
     parser.add_argument('--budget', type=int, default=16)
+    parser.add_argument('--max-seconds', type=int, default=180)
     parser.add_argument('--challenger-method', choices=('full', 'pruned', 'experimental'), default='experimental')
     parser.add_argument('--output', type=Path, required=True)
     for name, default in DEFAULT_LIMITS.items():
